@@ -117,7 +117,8 @@ configurable). `pair --listen` refuses transfer sessions, and `receive` refuses 
 
 ```
 dropumi receive [--dir <DIR>] [--policy trusted-only|everyone] [--everyone-minutes <N>]
-                [--accept prompt|trusted|never] [--once] [--bind <IP>] [--port <PORT>] [--no-mdns]
+                [--accept prompt|trusted|never] [--once] [--pair-requests] [--bind <IP>] [--port <PORT>]
+                [--no-mdns]
 ```
 
 | Option | Default | Meaning |
@@ -127,6 +128,7 @@ dropumi receive [--dir <DIR>] [--policy trusted-only|everyone] [--everyone-minut
 | `--everyone-minutes <N>` | `10` | Duration of `--policy everyone`. Afterwards the policy reverts to `trusted-only` (`policy_changed` event). |
 | `--accept <MODE>` | `prompt` | What to do with authorized offers. `prompt`: always ask. `trusted`: accept trusted devices automatically, ask for others. `never`: reject everything without asking. |
 | `--once` | | Exit after the first session that delivers an offer, with that transfer's exit code. Sessions that end before an offer (for example a refused unknown sender) do not count. |
+| `--pair-requests` | | Let devices that are not paired ask to pair and send (`send --pair`, [ADR-0015](adr/0015-pair-and-send.md)). Both users compare a 6-digit code; answer the offer with `pair` to pair and accept, `accept` to accept once without pairing (only in Everyone mode or for a trusted sender; otherwise it declines), or `reject`. A pair request is never accepted automatically, whatever `--accept` says (`--accept never` rejects it). One request at a time; an address whose request ended without pairing is refused (`busy`) for 60 s. Without this option every pair request is refused (`not_authorized`) before any code is shown. |
 | `--bind <IP>` | `0.0.0.0` | Address to listen on. |
 | `--port <PORT>` | 47321 | TCP port. Without `--port`, a busy default port falls back to a free port; `0` always picks a free port. Read the actual port from the `listening` event. |
 | `--no-mdns` | | Do not advertise over mDNS. |
@@ -153,8 +155,8 @@ Behaviour:
 ## `send`
 
 ```
-dropumi send <FILE>... --to <TARGET> [--to <TARGET>...] [--expect-fingerprint <FP>] [--allow-unverified]
-                       [--connect-timeout-ms <MS>] [--discover-timeout-ms <MS>]
+dropumi send <FILE>... --to <TARGET> [--to <TARGET>...] [--expect-fingerprint <FP>]
+                       [--allow-unverified | --pair] [--connect-timeout-ms <MS>] [--discover-timeout-ms <MS>]
 ```
 
 | Option | Default | Meaning |
@@ -163,6 +165,7 @@ dropumi send <FILE>... --to <TARGET> [--to <TARGET>...] [--expect-fingerprint <F
 | `--to <TARGET>` | | Receiver: address, `host:port`, fingerprint prefix or device name ([target syntax](#target-syntax)). Repeat it (addresses and host names only, at most 8) to try several addresses in order. |
 | `--expect-fingerprint <FP>` | | Require this fingerprint prefix, at least 24 characters. Checked before this device reveals its identity. |
 | `--allow-unverified` | | Allow an untrusted receiver after the local user confirms the 6-digit code. Without it, an untrusted receiver is refused (`unverified_peer`, exit 6) before this device reveals its identity. |
+| `--pair` | | Pair and send ([ADR-0015](adr/0015-pair-and-send.md)): an untrusted receiver is asked to pair. Both users compare the 6-digit code; this device confirms first (`confirm`), then the offer goes out, and the receiver answers. If it pairs, both devices store each other as trusted and the files follow; later sends need no code. A trusted receiver gets a plain send. The receiver must run `receive --pair-requests` (otherwise `not_authorized`, exit 6); an older Dropumi that does not know pair and send closes the connection (`pair_request_unsupported`, exit 7). Cannot be combined with `--allow-unverified`. |
 | `--connect-timeout-ms <MS>` | `3000` | Connect timeout per address. |
 | `--discover-timeout-ms <MS>` | `3000` | How long to browse mDNS for name or fingerprint targets. |
 
@@ -241,12 +244,12 @@ Peer names are claims; the identity is the key. Every peer shown to a person use
 
 ## Interaction and `--control-stdin`
 
-Commands that need a decision (`receive`, `pair`, and `send` with `--allow-unverified`) get it in one of three ways:
+Commands that need a decision (`receive`, `pair`, and `send` with `--allow-unverified` or `--pair`) get it in one of three ways:
 
 | Mode | When | Offers | Verification codes |
 |---|---|---|---|
 | Control channel | `--control-stdin` | `accept` / `reject` commands | `confirm` / `deny` commands |
-| Terminal | stdin is a TTY and no `--control-stdin` | Prompt on stderr; lines typed before the prompt are discarded, and on Unix input still queued in the terminal is flushed before every prompt (on Windows it is not, so a line typed before a prompt can answer it); `y`/`yes` accepts, anything else (or end of input) rejects | Same |
+| Terminal | stdin is a TTY and no `--control-stdin` | Prompt on stderr; lines typed before the prompt are discarded, and on Unix input still queued in the terminal is flushed before every prompt (on Windows it is not, so a line typed before a prompt can answer it); `y`/`yes` accepts, anything else (or end of input) rejects. A pair request asks `[p]air and accept`, `[a]ccept once` (where allowed) or `[N]o`; `y` is not an answer there | Same |
 | Never | neither | Rejected (reason `declined`), with a warning | Denied, with a warning |
 
 Nothing is ever accepted or confirmed by default. Unanswered offers are rejected after 120 s (`rejected`, reason
@@ -257,6 +260,7 @@ Nothing is ever accepted or confirmed by default. Unanswered offers are rejected
 | Line | Effect |
 |---|---|
 | `{"cmd":"accept"}`, `{"cmd":"accept","transfer_id":"<hex>"}` | Accept the waiting offer: the one whose `transfer_id` (from `offer_received`, compared case-insensitively) is given, or the only waiting offer. |
+| `{"cmd":"pair"}`, `{"cmd":"pair","transfer_id":"<hex>"}` | Pair with the sender and accept its pair request (`offer_received` with `"pair_request": true`), chosen the same way. On an offer that is not a pair request it is an `accept`. On a pair request, `accept` accepts once without pairing where that is allowed, and declines otherwise. |
 | `{"cmd":"reject"}`, `{"cmd":"reject","transfer_id":"<hex>"}` | Reject the waiting offer, chosen the same way (reason `declined`). |
 | `{"cmd":"confirm"}` | Confirm the verification code that is waiting. |
 | `{"cmd":"deny"}` | Deny the verification code that is waiting. |
@@ -300,9 +304,9 @@ With `--json`, every stdout line is one JSON object:
 | `peer_found` | `discover` | `instance`, `name`, `fp_hint` (or `null`), `addrs`, `port`, `versions` |
 | `connecting` | `send`, `pair --to` | `addr` (one per candidate tried) |
 | `connected` | all session commands | `peer`, `handshake_us` (preamble to end of the Hello exchange), `handshake_ms` (`handshake_us / 1000`, rounded down) |
-| `sas` | `pair`, `send`, `receive` (once per authenticated session; `receive` emits it before the offer) | `code` (6 digits as a string), `peer`. Human output: `Session code: NNN NNN` on stdout for a trusted peer, a `Verification code` notice on stderr for an unverified one. A confirmation is asked only when pairing and for `send --allow-unverified` to an untrusted receiver; `receive` shows the code again in the prompt for an unverified sender. |
+| `sas` | `pair`, `send`, `receive` (once per authenticated session; `receive` emits it before the offer) | `code` (6 digits as a string), `peer`. Human output: `Session code: NNN NNN` on stdout for a trusted peer, a `Verification code` notice on stderr for an unverified one. A confirmation is asked only when pairing, for `send --allow-unverified` to an untrusted receiver and for `send --pair` to an untrusted receiver; `receive` shows the code again in the prompt for an unverified sender. |
 | `offer_sent` | `send` | `transfer_id`, `peer`, `files` (count), `total_bytes` |
-| `offer_received` | `receive` | `transfer_id`, `peer`, `sas` (6-digit string for unverified senders, else `null`), `files`: array of {`index`, `name` (sender's wire name, untrusted), `size`}, `total_bytes` |
+| `offer_received` | `receive` | `transfer_id`, `peer`, `sas` (6-digit string for unverified senders and every pair request, else `null`), `files`: array of {`index`, `name` (sender's wire name, untrusted), `size`}, `total_bytes`, `pair_request` (`true` when the sender asks to pair as well) |
 | `accepted` | `send`, `receive` | `transfer_id` |
 | `progress` | `send`, `receive` | `transfer_id`, `bytes_done`, `bytes_total`, `files_done`, `files_total`. At most every 250 ms, plus one at the start and one at the end. |
 | `file_sent` | `send` | `transfer_id`, `index`, `status` (receiver's result: `stored`, `integrity_failed`, `write_failed`, `aborted`) |
@@ -335,6 +339,7 @@ With `--json`, every stdout line is one JSON object:
 |---|---|---|
 | `usage` | Invalid input, target or combination of options | 2 |
 | `incompatible_version` | No common protocol version | 7 |
+| `pair_request_unsupported` | `send --pair`: the receiver closed the connection on the pair request (an older Dropumi without pair and send) | 7 |
 | `handshake_failed` | Secure handshake failed (tampering, wrong key, bad SAS reveal) | 6 |
 | `peer_identity_mismatch` | The receiver's key does not match the expected fingerprint | 6 |
 | `unverified_peer` | The receiver is not trusted and `--allow-unverified` was not given | 6 |
@@ -366,7 +371,7 @@ From `crates/cli/src/exit.rs`:
 | 4 | Cancelled (by either side), including a cancelled pairing |
 | 5 | Network: connection lost or refused, timeout, busy; also a listener that cannot bind |
 | 6 | Authentication or trust failure |
-| 7 | Incompatible protocol version |
+| 7 | Incompatible protocol version, or a receiver without pair and send (`pair_request_unsupported`) |
 | 8 | Integrity failure, or completed with failures |
 | 9 | Local storage or configuration, including insecure permissions and a missing receive directory |
 | 10 | The peer violated the protocol or reported an error |
@@ -503,6 +508,7 @@ dropumi send report.pdf --to ABCD-EFGH                          # fingerprint pr
 dropumi send report.pdf --to "Alice's Mac"                      # device name, found over mDNS
 dropumi send report.pdf --to 192.168.1.20:47321 --expect-fingerprint XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
 dropumi send notes.txt --to 192.168.1.20:47321 --allow-unverified   # receiver in Everyone mode; compare the code
+dropumi send notes.txt --to 192.168.1.20:47321 --pair               # pair and send; the receiver runs --pair-requests
 dropumi send big.iso --to 10.0.0.5:47321 --to 192.168.1.20:47321    # try two addresses in order
 ```
 

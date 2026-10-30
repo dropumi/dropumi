@@ -85,6 +85,31 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
 - Threat model: goals G34 to G38; R21 and R23 updated for the Apple apps. `discovery.md`: the Apple adapter and the iOS 27.0 simulator observation.
 - `scripts/ffi/build-apple.sh` stamps the XCFramework with a hash of only the crates `dropumi-ffi` links (`scripts/ffi/core-sources-hash.sh`).
 
+#### Pair and send ([ADR-0015](docs/adr/0015-pair-and-send.md), proposed)
+
+- **Protocol:** a third Hello intent, `3` PAIR_TRANSFER ([v1 §12.9](docs/protocol/v1.md#129-pair-and-send-sessions)). One session pairs the two devices and sends the files:
+  1. the sender confirms the code and sends `PairResult{true}` before its offer;
+  2. the receiver gets one prompt with the code and the files, and answers with a PairResult before Accept or Reject;
+  3. trust is stored on both sides only when both users confirmed the code.
+
+  Older drafts close the connection on intent 3, and no trust is created.
+- **Receiver:**
+  - pair requests are accepted only when switched on, and are never accepted automatically;
+  - "accept once" exists only where a plain transfer would be allowed;
+  - one request at a time;
+  - a 60 s cooldown per address after a request that ended without pairing.
+- **CLI:**
+  - `send --pair`;
+  - `receive --pair-requests` (off by default);
+  - the control command `{"cmd":"pair"}`;
+  - `pair_request` in `offer_received`;
+  - the failure code `pair_request_unsupported` (exit 7).
+- **FFI:**
+  - `SendOptions.pair`, `ReceiveOptions.pair_requests` and `set_pair_requests`;
+  - `pair_request` and `can_accept_once` in offer prompts;
+  - `pair_and_accept(prompt_id)`, `CodePurpose::PairAndSend` and `NodeEvent::DevicePaired`.
+- Manual pairing and the one-shot pairing window are unchanged. Threat model: goal G46, residual risk R25.
+
 #### Core changes (each test-first)
 
 - The receiver can cancel one incoming transfer by id; an offer that reuses the id of a running transfer is rejected `BUSY` before anyone is asked (protocol draft §13.2 MAY rule; no wire change).
