@@ -110,6 +110,7 @@ class FakeCoreClient : CoreClient {
         data object StopDiscovery : Call
         data class Cancel(val operation: ULong) : Call
         data object ResetIdentity : Call
+        data class SetDeviceName(val name: String) : Call
     }
 
     private enum class Kind { SEND, PAIR, WINDOW }
@@ -350,6 +351,7 @@ class FakeCoreClient : CoreClient {
 
     override fun setDeviceName(name: String): IdentityInfo {
         fail("setDeviceName")
+        note(Call.SetDeviceName(name))
         gate("setDeviceName")
         refuseWhileWindowOpen(DropumiException.Busy(NOT_QUIET))
         synchronized(lock) { deviceName = name }

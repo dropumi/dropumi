@@ -7,6 +7,7 @@ import io.github.dropumi.appstate.HistoryEntry
 import io.github.dropumi.appstate.PairingSession
 import io.github.dropumi.appstate.ReceiveVisibility
 import io.github.dropumi.appstate.TransferPhase
+import io.github.dropumi.appstate.TransferFilter
 import io.github.dropumi.appstate.TransferRecord
 import io.github.dropumi.core.discovery.AdvertiseState
 import io.github.dropumi.ffi.AcceptMode
@@ -17,6 +18,7 @@ import io.github.dropumi.ffi.PeerInfo
 import io.github.dropumi.ffi.Progress
 import io.github.dropumi.ffi.ReceivePolicy
 import io.github.dropumi.ffi.ReceiverInfo
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
@@ -166,5 +168,24 @@ class ScreenTextTest {
     @Test
     fun fingerprintIsSpokenGroupByGroup() {
         assertEquals("A B C D, E F G H", ScreenText.spokenFingerprint("ABCDEFGH"))
+    }
+
+    @Test
+    fun deviceNameButtonQuotesTheName() {
+        assertEquals("Use “Maya's phone”", ScreenText.useDeviceName("Maya's phone"))
+    }
+
+    @Test
+    fun filterChipLabels() {
+        assertEquals("All directions", ScreenText.directionChip(TransferFilter.DirectionFilter.ALL))
+        assertEquals("Received", ScreenText.directionChip(TransferFilter.DirectionFilter.RECEIVED))
+        assertEquals("Sent", ScreenText.directionChip(TransferFilter.DirectionFilter.SENT))
+        assertEquals(listOf("All", "Received", "Sent"), TransferFilter.DirectionFilter.entries.map(ScreenText::directionOption))
+        assertEquals("All results", ScreenText.statusChip(TransferFilter.StatusFilter.ALL))
+        assertEquals("Completed", ScreenText.statusChip(TransferFilter.StatusFilter.COMPLETED))
+        assertEquals("Not completed", ScreenText.statusChip(TransferFilter.StatusFilter.NOT_COMPLETED))
+        assertEquals(listOf("All", "Completed", "Not completed"), TransferFilter.StatusFilter.entries.map(ScreenText::statusOption))
+        assertEquals("Pick a date", ScreenText.pickDateChip(TransferFilter.DateFilter.Today, Locale.UK))
+        assertEquals("27 Oct", ScreenText.pickDateChip(TransferFilter.DateFilter.Day(LocalDate.of(2025, 10, 27)), Locale.UK))
     }
 }

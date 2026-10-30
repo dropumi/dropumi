@@ -11,8 +11,6 @@
 // from an event the test (or the scenario) delivers.
 package io.github.dropumi.ui
 
-import android.os.Build
-import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
@@ -33,6 +31,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,6 +52,7 @@ import io.github.dropumi.ffi.SendTarget
 import io.github.dropumi.testsupport.FakeCoreClient.Call
 import io.github.dropumi.testsupport.Fixtures
 import io.github.dropumi.testsupport.Scenario
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -94,28 +95,56 @@ class UiStateTest {
         .fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
 
     /**
-     * The name field is prefilled only with the name the core reports (its
-     * own random `Dropumi-XXXX`), never with a name Android knows for the
-     * device or its owner.
+     * UI state test (fake core): the name field starts with the name the OS
+     * gives the device (here the graph's injected suggestion), and it is
+     * saved only on Continue (apps spec 2, section A).
      */
     @Test
     @UseScenario(Scenario.ONBOARDING)
-    fun onboardingNamePrefilledFromCoreOnly() {
-        fake.core.setDeviceName(CORE_NAME)
+    fun onboardingNamePrefilledWithTheDeviceName() {
+        fake.app.deviceNameSuggestion = DEVICE_NAME
         launchShowing("onboarding.next").use {
             compose.onNodeWithText("Just drop it nearby.").assertExists()
             compose.onNodeWithTag("onboarding.next").performClick()
             compose.waitUntil(TIMEOUT_MS) { exists("onboarding.name") }
+            compose.waitUntil(TIMEOUT_MS) { fieldText("onboarding.name") == DEVICE_NAME }
+            compose.onNodeWithText("Nearby devices see this name. You can change it any time.").assertExists()
+            assertTrue("not saved before Continue", fake.core.calls.none { it is Call.SetDeviceName })
+            compose.onNodeWithTag("onboarding.next").performClick()
+            compose.waitUntil(TIMEOUT_MS) { Call.SetDeviceName(DEVICE_NAME) in fake.core.calls }
+        }
+    }
+
+    /** UI state test (fake core): with no name from the OS, the field starts with the identity's current name. */
+    @Test
+    @UseScenario(Scenario.ONBOARDING)
+    fun onboardingNameFallsBackToTheCurrentName() {
+        fake.core.setDeviceName(CORE_NAME)
+        launchShowing("onboarding.next").use {
+            compose.onNodeWithTag("onboarding.next").performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("onboarding.name") }
             compose.waitUntil(TIMEOUT_MS) { fieldText("onboarding.name") == CORE_NAME }
-            val context = fake.app
-            val systemNames = listOfNotNull(
-                Build.MODEL,
-                Build.DEVICE,
-                Build.PRODUCT,
-                Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME),
-            ).filter { it.isNotBlank() }
-            for (name in systemNames) assertFalse("prefilled with a system name", fieldText("onboarding.name").orEmpty().contains(name))
-            compose.onNodeWithText("Anyone on the same network can see it, so avoid your full name.").assertExists()
+        }
+    }
+
+    /**
+     * UI state test (fake core): while the name is the core's default,
+     * This device offers the OS's name, and renames only on a tap.
+     */
+    @Test
+    fun thisDeviceOffersTheDeviceNameForADefaultName() {
+        fake.app.deviceNameSuggestion = DEVICE_NAME
+        launchShowing("tab.settings").use {
+            compose.onNodeWithTag("tab.settings").performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("settings.thisDevice") }
+            compose.onNodeWithTag("settings.thisDevice").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("thisDevice.useDeviceName") }
+            compose.onNodeWithText("Use “$DEVICE_NAME”").assertExists()
+            assertTrue("never renamed by itself", fake.core.calls.none { it is Call.SetDeviceName })
+            checkAccessibility()
+            compose.onNodeWithTag("thisDevice.useDeviceName").performClick()
+            compose.waitUntil(TIMEOUT_MS) { Call.SetDeviceName(DEVICE_NAME) in fake.core.calls }
+            compose.waitUntil(TIMEOUT_MS) { !exists("thisDevice.useDeviceName") }
         }
     }
 
@@ -647,6 +676,121 @@ class UiStateTest {
         }
     }
 
+    // Send-result toasts (UI state tests, fake core; apps spec 2, section B)
+
+    /**
+     * Sends with the toast scenario's script. The toast is held as it is
+     * while TalkBack is on (the model's 6 s timer is tested on the host), so
+     * the checks below are not raced by it.
+     */
+    private fun sendForToast(scenario: Scenario) {
+        val model = model
+        fake.app.graph.scope.launch {
+            model.setToastsStay(true)
+            scenario.send(model)
+        }
+        compose.waitUntil(TIMEOUT_MS) { exists("toast") }
+        compose.waitForIdle()
+    }
+
+    /** `toast-success`: the success toast above the bar; View opens Transfers. */
+    @Test
+    @UseScenario(Scenario.TOAST_SUCCESS)
+    fun successToastShowsAndViewOpensTransfers() {
+        launchShowing("tab.nearby").use {
+            sendForToast(Scenario.TOAST_SUCCESS)
+            compose.onNodeWithText("Sent to “${Scenario.TOAST_PEER}”").assertExists()
+            compose.onNodeWithText("2 files sent and checked.").assertExists()
+            compose.onNodeWithTag("toast.view").assertExists()
+            compose.onNodeWithContentDescription("Dismiss").assertExists()
+            assertTrue("above the bar", exists("nav.bar") || exists("nav.rail"))
+            checkAccessibility()
+            compose.onNodeWithTag("toast.view").performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("transfers.search") }
+            assertFalse(exists("toast"))
+            compose.onNodeWithText("Lease-draft.pdf and 1 more").assertExists()
+        }
+    }
+
+    /** `toast-failure`: the failure toast says why; Dismiss closes it. */
+    @Test
+    @UseScenario(Scenario.TOAST_FAILURE)
+    fun failureToastShowsAndDismisses() {
+        launchShowing("tab.nearby").use {
+            sendForToast(Scenario.TOAST_FAILURE)
+            compose.onNodeWithText("Not sent to “${Scenario.TOAST_PEER}”").assertExists()
+            compose.onNodeWithText("The connection dropped. Check that both devices are on the same network.").assertExists()
+            checkAccessibility()
+            compose.onNodeWithTag("toast.dismiss").performClick()
+            compose.waitUntil(TIMEOUT_MS) { !exists("toast") }
+            assertTrue("still on Nearby", exists("nearby.empty"))
+        }
+    }
+
+    // Transfers filters (UI state tests, fake core; apps spec 2, section C)
+
+    private fun historyRows(): Int = compose.onAllNodesWithTag("history.row").fetchSemanticsNodes().size
+
+    private fun openHistory() {
+        compose.onNodeWithTag("tab.transfers").performClick()
+        compose.waitUntil(TIMEOUT_MS) { exists("transfers.filters") }
+        compose.waitForIdle()
+    }
+
+    /** `transfers-history`: day headers, and the chips filter the list. */
+    @Test
+    @UseScenario(Scenario.TRANSFERS_HISTORY)
+    fun historyChipsFilterTheList() {
+        launchShowing("tab.transfers").use {
+            openHistory()
+            assertEquals(6, historyRows())
+            val days = compose.onAllNodesWithTag("transfers.day").fetchSemanticsNodes()
+                .map { it.config[SemanticsProperties.Text].joinToString("") }
+            assertEquals(5, days.size)
+            assertEquals(listOf("Today", "Yesterday"), days.take(2))
+            checkAccessibility()
+            compose.onNodeWithTag("transfers.filter.today").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 2 }
+            compose.onNodeWithTag("transfers.filter.all").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 6 }
+            compose.onNodeWithText("All directions").assertExists()
+            compose.onNodeWithTag("transfers.filter.direction").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("transfers.filter.direction.Sent") }
+            compose.onNodeWithTag("transfers.filter.direction.Sent").performClick()
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 3 }
+            compose.onNodeWithText("All results").assertExists()
+            compose.onNodeWithTag("transfers.filter.status").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("transfers.filter.status.Not completed") }
+            compose.onNodeWithTag("transfers.filter.status.Not completed").performClick()
+            // Sent and not completed: the declined send only.
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 1 }
+            compose.onNodeWithText("Beach-trip.mov").assertExists()
+        }
+    }
+
+    /** `transfers-history`: the search matches file and device names; nothing matching offers Clear filters. */
+    @Test
+    @UseScenario(Scenario.TRANSFERS_HISTORY)
+    fun historySearchAndClearFilters() {
+        launchShowing("tab.transfers").use {
+            openHistory()
+            compose.onNodeWithTag("transfers.search").performTextInput("lease")
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 1 }
+            compose.onNodeWithTag("transfers.search").performTextClearance()
+            compose.onNodeWithTag("transfers.search").performTextInput("studio")
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 3 }
+            compose.onNodeWithTag("transfers.search").performTextInput(" nothing here")
+            compose.waitUntil(TIMEOUT_MS) { exists("transfers.noMatch") }
+            compose.onNodeWithText("No transfers match").assertExists()
+            assertEquals(0, historyRows())
+            checkAccessibility()
+            compose.onNodeWithTag("transfers.clearFilters").performScrollTo().performClick()
+            compose.waitUntil(TIMEOUT_MS) { historyRows() == 6 }
+            assertEquals("", fieldText("transfers.search"))
+            assertFalse(model.state.value.transferFilter.isActive)
+        }
+    }
+
     private fun enabled(tag: String): Boolean =
         compose.onAllNodesWithTag(tag).fetchSemanticsNodes().singleOrNull()?.config?.contains(SemanticsProperties.Disabled) == false
 
@@ -656,5 +800,8 @@ class UiStateTest {
 
         /** What the core would report as its own random name. */
         const val CORE_NAME = "Dropumi-7Q4X"
+
+        /** The name the fake graph says the OS gives the device. */
+        const val DEVICE_NAME = "Galaxy A54"
     }
 }

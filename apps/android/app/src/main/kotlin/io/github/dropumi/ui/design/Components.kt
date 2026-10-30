@@ -679,3 +679,51 @@ fun BannerView(
         IconAction(DSIcons.close, "Dismiss", onDismiss)
     }
 }
+
+/**
+ * A send's result, floating above the tab bar: a check (success) or a
+ * warning (failure) in the success or danger accent, the title and the
+ * message, "View" and a close button. All its text is the app's own; a
+ * device name in it is shown as literal text.
+ */
+@Composable
+fun ToastView(
+    title: String,
+    message: String,
+    success: Boolean,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = DS.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = c.surface,
+        contentColor = c.textPrimary,
+        shadowElevation = 6.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp)) {
+            Icon(
+                painterResource(if (success) DSIcons.check else DSIcons.warning),
+                contentDescription = null,
+                tint = if (success) c.success else c.danger,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.size(12.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f).padding(vertical = 8.dp).semantics(mergeDescendants = true) {},
+            ) {
+                Text(title, style = DSType.rowTitle, color = c.textPrimary)
+                Text(message, style = DSType.meta, color = c.textSecondary)
+            }
+            if (actionLabel != null && onAction != null) {
+                LinkButton(actionLabel, onAction, modifier = Modifier.testTag("toast.view"))
+            }
+            IconAction(DSIcons.close, "Dismiss", onDismiss, modifier = Modifier.testTag("toast.dismiss"))
+        }
+    }
+}

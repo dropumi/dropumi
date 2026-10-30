@@ -3,7 +3,9 @@
 // This device (a port of the Apple app's ThisDeviceScreen): its name, its
 // full fingerprint in 13 groups of 4, the addresses other devices can type,
 // and Reset identity (confirmed in the window first). Rename and reset stop
-// the receiver first and start it again (AppModel).
+// the receiver first and start it again (AppModel). While the name is still
+// the core's default "Dropumi-XXXX", a button offers the name Android gives
+// this device; nothing is renamed without that tap (apps spec 2, section A).
 package io.github.dropumi.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +79,14 @@ fun ThisDeviceScreen(state: AppState) {
                 SoftPill("Save", ::save, enabled = !saving && trimmed.isNotEmpty() && trimmed != current)
             }
             Caption("Nearby devices see this name. It is only a label: devices recognise each other by their key.")
+            state.deviceNameOffer?.let { offer ->
+                SoftPill(
+                    ScreenText.useDeviceName(offer),
+                    { scope.launch(start = CoroutineStart.UNDISPATCHED) { model.useOfferedDeviceName() } },
+                    enabled = !saving,
+                    modifier = Modifier.testTag("thisDevice.useDeviceName"),
+                )
+            }
         }
         state.identity?.let { identity ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -4,12 +4,14 @@
 // Loading, "Dropumi could not start" with Try again, onboarding, or the
 // tabs. Under 600 dp the tabs are a bottom NavigationBar; wider windows use
 // a NavigationRail and the wide layouts (design.md "Layout"). Banners show
-// at the top; confirmations are drawn over the screens, and a prompt over
+// at the top; a send's result toast at the bottom of every tab, above the
+// bar (never over it); confirmations are drawn over the screens, and a prompt over
 // everything, all in this window (ADR-0013 D8). While either shows, the
 // screens below are hidden from TalkBack and keyboard focus, and
 // MainActivity protects it from overlays.
 package io.github.dropumi.ui
 
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -48,16 +50,20 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -75,6 +81,7 @@ import io.github.dropumi.appstate.Appearance
 import io.github.dropumi.appstate.Banner
 import io.github.dropumi.appstate.ReceiveVisibility
 import io.github.dropumi.appstate.Route
+import io.github.dropumi.appstate.Toast
 import io.github.dropumi.ui.design.BannerView
 import io.github.dropumi.ui.design.BrandSymbol
 import io.github.dropumi.ui.design.DS
@@ -84,6 +91,7 @@ import io.github.dropumi.ui.design.DSReceive
 import io.github.dropumi.ui.design.DSType
 import io.github.dropumi.ui.design.DropumiTheme
 import io.github.dropumi.ui.design.PrimaryButton
+import io.github.dropumi.ui.design.ToastView
 import io.github.dropumi.ui.design.Wordmark
 import io.github.dropumi.ui.prompt.PromptHost
 import io.github.dropumi.ui.screens.ConnectByAddressScreen
@@ -246,6 +254,9 @@ private fun MainShell(state: AppState) {
     val router = LocalRouter.current
     val scope = LocalAppScope.current
     val picking = rememberDocumentPicking(model, router, scope)
+    // While TalkBack is on, a send's toast stays until it is dismissed.
+    val talkBack = rememberTouchExploration()
+    LaunchedEffect(talkBack) { model.setToastsStay(talkBack) }
     // A prompt's own Back (decline) is the only one while it shows.
     BackHandler(enabled = (router.current != null || router.tab != Tab.NEARBY) && state.currentPrompt == null) {
         if (!router.pop()) router.select(Tab.NEARBY)
@@ -262,6 +273,7 @@ private fun MainShell(state: AppState) {
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)),
                 ) {
                     TabContent(state, router, wide = true, picking)
+                    ToastHost(state, router, Modifier.align(Alignment.BottomCenter))
                 }
             }
         } else {
@@ -275,6 +287,7 @@ private fun MainShell(state: AppState) {
                         .then(if (imeVisible) Modifier.windowInsetsPadding(WindowInsets.ime) else Modifier),
                 ) {
                     TabContent(state, router, wide = false, picking)
+                    ToastHost(state, router, Modifier.align(Alignment.BottomCenter))
                 }
                 // The keyboard covers the bar; it is left out while the keyboard shows.
                 if (!imeVisible) BottomBar(state, router)
@@ -426,6 +439,54 @@ private fun BannerHost(state: AppState) {
                 .testTag("banner"),
         )
     }
+}
+
+/**
+ * A send's result (apps spec 2, section B), at the bottom of the tab's
+ * content, so above the bottom bar. A polite live region, so TalkBack reads
+ * it when it appears. The model dismisses it after 6 s, unless TalkBack
+ * (touch exploration) is on (MainShell reports it): then it stays until
+ * dismissed. "View" selects Transfers, as tapping its tab does.
+ */
+@Composable
+private fun ToastHost(state: AppState, router: Router, modifier: Modifier = Modifier) {
+    val toast = state.toast ?: return
+    val model = LocalModel.current
+    val action: (() -> Unit)? = toast.action?.let { action ->
+        {
+            model.dismissToast(toast.id)
+            when (action) {
+                Toast.Action.OPEN_TRANSFERS -> router.select(Tab.TRANSFERS)
+            }
+        }
+    }
+    ToastView(
+        title = toast.title,
+        message = toast.message,
+        success = toast.style == Toast.Style.SUCCESS,
+        actionLabel = if (toast.action != null) "View" else null,
+        onAction = action,
+        onDismiss = { model.dismissToast(toast.id) },
+        modifier = modifier
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .widthIn(max = 560.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("toast"),
+    )
+}
+
+/** Whether touch exploration (TalkBack) is on, following changes. */
+@Composable
+private fun rememberTouchExploration(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        manager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
 }
 
 /**

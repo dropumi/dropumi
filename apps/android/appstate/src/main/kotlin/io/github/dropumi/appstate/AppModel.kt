@@ -181,6 +181,12 @@ data class AppState(
     val draft: List<OutgoingFile> = emptyList(),
     val isInBackground: Boolean = false,
     val banner: Banner? = null,
+    /** The last send's result, until dismissed or replaced by a newer one. */
+    val toast: Toast? = null,
+    /** The Transfers tab's filters (in memory only). */
+    val transferFilter: TransferFilter = TransferFilter(),
+    /** The name the OS gives this device, trimmed; null if it gives none. */
+    val osDeviceName: String? = null,
     val route: Route? = null,
     val appearance: Appearance,
     val onboarded: Boolean,
@@ -213,10 +219,18 @@ data class AppState(
         get() = transferService == TransferServiceState.REFUSED && active.isNotEmpty()
 
     /**
-     * The name onboarding suggests: only the core's own `Dropumi-XXXX`, never
-     * a system, model, Bluetooth or account name (ADR-0013 D3).
+     * The name onboarding starts with: the name the OS gives this device,
+     * else the identity's current name. The user confirms it; it is saved
+     * only when they continue.
      */
-    val suggestedDeviceName: String? get() = identity?.name
+    val suggestedDeviceName: String? get() = osDeviceName ?: identity?.name
+
+    /**
+     * The name Settings › This device offers with one tap: the OS's name,
+     * while this device still has the core's default `Dropumi-XXXX`.
+     */
+    val deviceNameOffer: String?
+        get() = osDeviceName?.takeIf { DeviceName.isDefault(identity?.name) && it != identity?.name }
 }
 
 /** The prompt id. */
@@ -241,6 +255,8 @@ val Prompt.promptId: ULong
  * @param receiveDir the app-private folder the core saves received files in.
  * @param exporter saves received files to shared storage, on request only.
  * @param services starts the transfer service; without it every start is refused.
+ * @param deviceNameSuggestion the name the OS gives this device (read once,
+ *   here); trimmed, and a blank one counts as none.
  */
 class AppModel(
     private val core: CoreClient,
@@ -256,6 +272,7 @@ class AppModel(
     private val receiveDir: File? = null,
     private val exporter: ReceivedExporter? = null,
     private val services: ServiceStarter = ServiceStarter.NONE,
+    deviceNameSuggestion: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(
         AppState(
@@ -266,6 +283,7 @@ class AppModel(
             onboarded = settings.onboarded,
             history = historyStore.load(),
             advertising = advertising.state.value,
+            osDeviceName = DeviceName.suggestion(deviceNameSuggestion()),
         ),
     )
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -381,6 +399,15 @@ class AppModel(
     private var lastUnpairedNoticeMs: Long? = null
     private val historyWrites = Mutex()
 
+    /** Sends whose `DevicePaired` came before they finished. */
+    private val pairedSends = HashSet<ULong>()
+
+    /** Dismisses the toast showing after [TOAST_MS], unless toasts stay. */
+    private var toastTimer: Job? = null
+
+    /** TalkBack is on: a toast stays until it is dismissed. */
+    private var toastsStay = false
+
     /** The user dismissed the notification card; it does not come back until the next launch. */
     private var notificationHintDismissed = false
 
@@ -489,6 +516,12 @@ class AppModel(
             renamesUnderWay -= 1
             update { copy(renaming = renamesUnderWay > 0) }
         }
+    }
+
+    /** Settings › This device's one tap: renames this device to [AppState.deviceNameOffer]. */
+    suspend fun useOfferedDeviceName() {
+        val name = _state.value.deviceNameOffer ?: return
+        renameDevice(name)
     }
 
     private suspend fun renameNow(trimmed: String) {
@@ -1554,12 +1587,15 @@ class AppModel(
     /**
      * A device became paired (by any path). The paired list is refreshed.
      * The pairing screen's own request and window show their result there;
-     * a pairing made by pair and send (as the receiver, or by one of this
-     * device's sends) gets a banner.
+     * a send's pairing is said by its toast ("Paired and sent to …"); a
+     * pairing made by a pair request this device received gets a banner.
      */
     private fun devicePaired(operation: ULong?, peer: PeerInfo) {
         scope.launch { refreshTrusted() }
-        if (operation != null && _state.value.active.none { it.operation == operation && it.direction == Direction.OUTGOING }) {
+        if (operation != null) {
+            if (_state.value.active.any { it.operation == operation && it.direction == Direction.OUTGOING }) {
+                pairedSends += operation
+            }
             return
         }
         val name = peer.alias ?: peer.claimedName
@@ -1675,6 +1711,43 @@ class AppModel(
     }
 
     fun dismissBanner() = update { copy(banner = null) }
+
+    /** Dismisses the toast; with [id], only if that toast is still the one showing. */
+    fun dismissToast(id: Long? = null) {
+        val current = _state.value.toast ?: return
+        if (id != null && current.id != id) return
+        toastTimer?.cancel()
+        toastTimer = null
+        update { if (toast?.id == current.id) copy(toast = null) else this }
+    }
+
+    /**
+     * Whether toasts stay until dismissed: the UI says so while TalkBack
+     * (touch exploration) is on. Otherwise a toast goes after 6 seconds,
+     * counted again from when TalkBack goes off.
+     */
+    fun setToastsStay(stay: Boolean) {
+        if (toastsStay == stay) return
+        toastsStay = stay
+        scheduleToastDismissal()
+    }
+
+    private fun scheduleToastDismissal() {
+        toastTimer?.cancel()
+        toastTimer = null
+        val toast = _state.value.toast ?: return
+        if (toastsStay) return
+        toastTimer = scope.launch {
+            delay(TOAST_MS)
+            dismissToast(toast.id)
+        }
+    }
+
+    /** Sets the Transfers tab's filters. */
+    fun setTransferFilter(filter: TransferFilter) = update { copy(transferFilter = filter) }
+
+    /** "Clear filters": every filter back to its default. */
+    fun clearTransferFilter() = setTransferFilter(TransferFilter())
 
     /** Shows a notice from the screens (for example: no app can open a file). Text is the app's own, never a peer's. */
     fun notice(title: String, message: String) =
@@ -2057,16 +2130,21 @@ class AppModel(
             savedAs = savedAs,
             savedSizes = if (stored.all { it.size != null }) stored.mapNotNull { it.size } else emptyList(),
         )
+        val paired = record.operation?.let { pairedSends.remove(it) } == true
+        val toast = if (record.direction == Direction.OUTGOING) Toast.forSend(result, record.targetName, paired) else null
         update {
             val remaining = active.filterNot { it.id == record.id }
             copy(
                 active = remaining,
                 history = (listOf(entry) + history).take(historyStore.limit),
+                // A newer send's toast replaces the older one; a receive leaves it.
+                toast = toast ?: this.toast,
                 // The last transfer ended: the service stops itself.
                 transferService = if (remaining.isEmpty()) TransferServiceState.OFF else transferService,
             )
         }
         saveHistory()
+        if (toast != null) scheduleToastDismissal()
     }
 
     // Transfers after the user leaves (ADR-0013 D7)
@@ -2320,6 +2398,9 @@ class AppModel(
 
     private companion object {
         const val STOP_WAIT_MS = 5_000L
+
+        /** How long a send's toast shows while TalkBack is off. */
+        const val TOAST_MS = 6_000L
 
         /** How long the model waits for the core to resume the receiver a pairing window paused. */
         const val RESUME_WAIT_MS = 30_000L
