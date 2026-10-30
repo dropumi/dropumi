@@ -35,13 +35,15 @@ public protocol CoreClient: AnyObject, Sendable {
     func stopAccepting()
     func stopReceiving()
     func setReceivePolicy(_ policy: ReceivePolicy, accept: AcceptMode) throws -> ReceiverInfo
+    func setPairRequests(_ on: Bool) throws -> ReceiverInfo
     func cancelIncoming(_ transferId: String) -> Bool
 
     func answerOffer(_ promptId: UInt64, accept: Bool) throws
+    func pairAndAccept(_ promptId: UInt64) throws
     func answerCode(_ promptId: UInt64, confirmed: Bool) throws
     func pendingPrompts() -> [Prompt]
 
-    func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool) throws -> CoreOperation
+    func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool, pair: Bool) throws -> CoreOperation
     func pair(_ target: SendTarget) throws -> CoreOperation
     func openPairingWindow(minutes: UInt32) throws -> CoreOperation
 

@@ -175,7 +175,7 @@ struct SendScreen: View {
             if let peer = selectedPeer {
                 Text(peer.hintAlias != nil
                      ? "Dropumi checks that this is your paired device before sending."
-                     : "This device isn't paired. You'll both see a code to compare before anything is sent.")
+                     : "This device isn't paired yet. You'll both see a code. When it matches, the devices pair and your files are sent.")
                     .font(DSFont.meta)
                     .foregroundStyle(DS.textSecondary)
                 if peer.hintAlias == nil {
@@ -188,7 +188,7 @@ struct SendScreen: View {
     /// Pairing opens above this screen, so the chosen files stay.
     private var pairHint: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Pair it once to skip the code next time.")
+            Text("Only want to pair?")
                 .font(DSFont.meta)
                 .foregroundStyle(DS.textSecondary)
             Button {
@@ -236,7 +236,7 @@ struct SendScreen: View {
         Task {
             await model.sendDraft(
                 to: .nearby(instance: peer.instance), targetName: peer.name,
-                allowUnverified: peer.hintAlias == nil)
+                pair: peer.hintAlias == nil)
             if model.draft.isEmpty {
                 router.nearbyPath = []
                 router.tab = .transfers

@@ -34,12 +34,16 @@ public enum ErrorCatalog {
                              isSecurity: false)
         case .notAuthorized:
             return ErrorText(title: String(localized: "Only paired devices"),
-                             message: String(localized: "The other device only accepts files from devices it has paired with."),
+                             message: String(localized: "The other device only accepts files from devices it has paired with. Open Pair a device on both devices."),
                              isSecurity: false)
         case .pairingRejected:
             // Both devices get this code, whoever said no, so it blames no one.
             return ErrorText(title: String(localized: "Pairing not confirmed"),
                              message: String(localized: "The code was not confirmed on both devices. Nothing was saved."),
+                             isSecurity: false)
+        case .pairRequestUnsupported:
+            return ErrorText(title: String(localized: "Update Dropumi on the other device"),
+                             message: String(localized: "That device runs an older Dropumi that can't pair while sending. Open Pair a device on both devices instead."),
                              isSecurity: false)
         case .sasRejected:
             return ErrorText(title: String(localized: "Codes did not match"),

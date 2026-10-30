@@ -85,7 +85,7 @@ final class TestNode {
 
     func receive(_ policy: ReceivePolicy = .trustedOnly, accept: AcceptMode = .autoTrusted) throws -> UInt16 {
         try node.startReceiving(
-            options: ReceiveOptions(policy: policy, accept: accept, port: 0, advertise: false)
+            options: ReceiveOptions(policy: policy, accept: accept, port: 0, advertise: false, pairRequests: false)
         ).port
     }
 
@@ -164,7 +164,7 @@ struct BindingsTests {
         _ = try a.node.send(
             target: address(port),
             items: [.path(path: file.path)],
-            options: SendOptions(allowUnverified: false)
+            options: SendOptions(allowUnverified: false, pair: false)
         )
         #expect(try a.finished(.outgoing).status == .completed)
         #expect(try b.finished(.incoming).status == .completed)
@@ -180,17 +180,18 @@ struct BindingsTests {
         _ = try a.node.send(
             target: address(port),
             items: [.path(path: file.path)],
-            options: SendOptions(allowUnverified: false)
+            options: SendOptions(allowUnverified: false, pair: false)
         )
         let event = try b.events.wait("an offer") {
             if case .promptOpened = $0 { return true }
             return false
         }
-        guard case let .promptOpened(.offer(id, _, peer, code, files, _, _, _)) = event else {
+        guard case let .promptOpened(.offer(id, _, peer, code, pairRequest, _, files, _, _, _)) = event else {
             throw TestError.unexpected("\(event)")
         }
         #expect(peer.trusted)
         #expect(code == nil)
+        #expect(!pairRequest)
         #expect(files.first?.name == "note.txt")
         let node = b.node
         let answered = DispatchSemaphore(value: 0)
@@ -210,7 +211,7 @@ struct BindingsTests {
         _ = try a.node.send(
             target: address(port),
             items: [.stream(file: MemFile(name: "shared/from-photos.heic", data: data))],
-            options: SendOptions(allowUnverified: false)
+            options: SendOptions(allowUnverified: false, pair: false)
         )
         #expect(try a.finished(.outgoing).status == .completed)
         #expect(try Data(contentsOf: b.inbox.appendingPathComponent("from-photos.heic")) == data)
@@ -225,7 +226,7 @@ struct BindingsTests {
         _ = try a.node.send(
             target: address(port),
             items: [.path(path: file.path)],
-            options: SendOptions(allowUnverified: false)
+            options: SendOptions(allowUnverified: false, pair: false)
         )
         #expect(try a.finished(.outgoing).status == .completed)
         // One failed delivery is not fatal: later events still arrive.

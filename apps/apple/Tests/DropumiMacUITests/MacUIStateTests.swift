@@ -201,6 +201,56 @@ final class MacUIStateTests: XCTestCase {
         XCTAssertTrue(text(in: sheet, containing: "Unverified device").exists)
     }
 
+    // MARK: Pair and send (ADR-0015)
+
+    @MainActor
+    func testPairRequestShowsTheClaimTheCodeAndPairAndAccept() throws {
+        let app = launch("pair-request")
+        let sheet = app.sheets.element(boundBy: 0)
+        XCTAssertTrue(text(in: sheet, containing: "Pair and receive?").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(in: sheet, containing: "claims “Maya's iPhone”").exists)
+        XCTAssertEqual(spoken(sheet.staticTexts["code.digits"]), "Verification code: 1 2 3, 4 5 6")
+        XCTAssertTrue(sheet.buttons["offer.pairAccept"].exists)
+        XCTAssertTrue(sheet.buttons["offer.decline"].exists)
+        XCTAssertFalse(sheet.buttons["offer.accept"].exists)
+        XCTAssertFalse(sheet.buttons["offer.acceptOnce"].exists, "Paired only: no accept once")
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairRequestInEveryoneModeAlsoOffersAcceptOnce() throws {
+        let app = launch("pair-request-once")
+        let sheet = app.sheets.element(boundBy: 0)
+        XCTAssertTrue(sheet.buttons["offer.pairAccept"].waitForExistence(timeout: 10))
+        XCTAssertTrue(sheet.buttons["offer.acceptOnce"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairAndSendCodeSaysBothDevicesPair() throws {
+        let app = launch("code-pair-and-send")
+        let sheet = app.sheets.element(boundBy: 0)
+        XCTAssertTrue(text(in: sheet, containing: "Pair and send?").waitForExistence(timeout: 10))
+        XCTAssertTrue(sheet.buttons["code.match"].exists)
+        XCTAssertTrue(sheet.buttons["code.mismatch"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairingByPairAndSendShowsABanner() {
+        let app = launch("paired-by-send")
+        XCTAssertTrue(text(in: app, containing: "Paired with “Maya's iPhone”").waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testPairRequestsAreOnByDefaultInSettings() {
+        let app = launch("paired-devices")
+        let toggle = app.checkBoxes["settings.pairRequests"].exists
+            ? app.checkBoxes["settings.pairRequests"] : app.switches["settings.pairRequests"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual((toggle.value as? NSNumber)?.intValue ?? Int(toggle.value as? String ?? ""), 1)
+    }
+
     @MainActor
     func testPairedOfferShowsAliasWithoutCode() {
         let app = launch("offer-paired")

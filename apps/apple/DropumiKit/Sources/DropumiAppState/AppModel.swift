@@ -121,6 +121,8 @@ public final class AppModel {
     public private(set) var receiverStopping = false
     public private(set) var visibility: ReceiveVisibility
     public private(set) var autoAcceptPaired: Bool
+    /// Whether devices that are not paired may ask to pair and send.
+    public private(set) var pairRequests: Bool
     public private(set) var prompts: [Prompt] = []
     public private(set) var answering: Set<UInt64> = []
     public private(set) var active: [TransferRecord] = []
@@ -244,6 +246,7 @@ public final class AppModel {
         self.timer = timer
         self.visibility = settings.visibility
         self.autoAcceptPaired = settings.autoAcceptPaired
+        self.pairRequests = settings.pairRequests
         self.appearance = settings.appearance
         self.onboarded = settings.onboarded
         self.history = HistoryStore(file: paths.historyFile).load()
@@ -468,6 +471,26 @@ public final class AppModel {
         await applyVisibility()
     }
 
+    /// Whether devices that are not paired may ask to pair and send. Only
+    /// that setting changes: re-applying the policy would restart an
+    /// Everyone window. During the pairing hold, or while stopped, the
+    /// change is applied when the receiver is matched to the settings.
+    public func setPairRequests(_ value: Bool) async {
+        pairRequests = value
+        settings.pairRequests = value
+        await chainReceiver { await $0.applyPairRequestsNow() }.value
+    }
+
+    private func applyPairRequestsNow() async {
+        guard !isInBackground, !holdActive, let receiver, receiver.pairRequests != pairRequests else { return }
+        let value = pairRequests
+        do {
+            self.receiver = try await work { [core] in try core.setPairRequests(value) }
+        } catch {
+            show(error, title: String(localized: "Receiving could not start"), action: .retryReceiving)
+        }
+    }
+
     /// Makes the receiver match `visibility` and the accept setting. Calls
     /// run one after another (launch and "became active" both ask), so the
     /// receiver is never started twice; `enterBackground()` queues behind
@@ -519,10 +542,10 @@ public final class AppModel {
         await applyVisibilityNow()
     }
 
-    /// Whether a running receiver already has the chosen policy kind and
-    /// accept mode.
+    /// Whether a running receiver already has the chosen policy kind,
+    /// accept mode and pair-request setting.
     private func matchesSettings(_ info: ReceiverInfo) -> Bool {
-        guard info.accept == acceptMode else { return false }
+        guard info.accept == acceptMode, info.pairRequests == pairRequests else { return false }
         switch (visibility, info.policy) {
         case (.pairedOnly, .trustedOnly), (.everyone, .everyone): return true
         default: return false
@@ -550,10 +573,15 @@ public final class AppModel {
             return
         }
         do {
+            let pairRequests = pairRequests
             if receiver != nil {
                 receiver = try await work { [core] in try core.setReceivePolicy(policy, accept: accept) }
+                if receiver?.pairRequests != pairRequests {
+                    receiver = try await work { [core] in try core.setPairRequests(pairRequests) }
+                }
             } else if !receiverStopping {
-                let options = ReceiveOptions(policy: policy, accept: accept, port: nil, advertise: true)
+                let options = ReceiveOptions(
+                    policy: policy, accept: accept, port: nil, advertise: true, pairRequests: pairRequests)
                 receiver = try await work { [core] in try core.startReceiving(options) }
             }
         } catch {
@@ -660,14 +688,21 @@ public final class AppModel {
 
     // MARK: Sending
 
-    /// Sends the draft. `allowUnverified` lets a receiver that is not paired
-    /// take the files after both users compare a code.
-    public func sendDraft(to target: SendTarget, targetName: String, allowUnverified: Bool) async {
+    /// Sends the draft. `pair` asks a receiver that is not paired to pair
+    /// (ADR-0015): both users compare a code, both devices then trust each
+    /// other, and the files follow. `allowUnverified` sends to a receiver
+    /// that is not paired without pairing (a receiver in Everyone mode
+    /// that does not take pair requests, such as the CLI's default).
+    public func sendDraft(
+        to target: SendTarget, targetName: String, pair: Bool, allowUnverified: Bool = false
+    ) async {
         let files = draft
         guard !files.isEmpty else { return }
         let items = files.map { SendItem.path(path: $0.url.path) }
         do {
-            let op = try await work { [core] in try core.send(target, items: items, allowUnverified: allowUnverified) }
+            let op = try await work { [core] in
+                try core.send(target, items: items, allowUnverified: allowUnverified, pair: pair)
+            }
             let id = op.id()
             operations[id] = op
             let record = TransferRecord(
@@ -721,6 +756,23 @@ public final class AppModel {
             prompts.removeAll { $0.promptId == id }
         } catch {
             if let pairingOperation { codeAnswers[pairingOperation] = nil }
+            show(error, title: String(localized: "The answer was not sent"))
+        }
+    }
+
+    /// Answers a pair request (an offer prompt with `pairRequest`): both
+    /// screens show the same code, so pair with the sender and accept.
+    public func pairAndAccept(_ prompt: Prompt) async {
+        let id = prompt.promptId
+        guard case let .offer(_, _, _, _, pairRequest, _, _, _, _, _) = prompt, pairRequest,
+              !answering.contains(id) else { return }
+        answering.insert(id)
+        defer { answering.remove(id) }
+        do {
+            try await work { [core] in try core.pairAndAccept(id) }
+        } catch DropumiError.PromptNotFound {
+            prompts.removeAll { $0.promptId == id }
+        } catch {
             show(error, title: String(localized: "The answer was not sent"))
         }
     }
@@ -1224,6 +1276,18 @@ public final class AppModel {
         track { await $0.refreshTrusted() }
     }
 
+    /// A device became paired. The pairing screen's own request and window
+    /// show their result there; a pairing made by pair and send (either
+    /// side) gets a banner.
+    private func devicePaired(_ operation: UInt64?, _ peer: PeerInfo) {
+        track { await $0.refreshTrusted() }
+        if let operation, operation == pairing?.operation || operation == windowOperation { return }
+        if let operation, record(for: operation) == nil { return }
+        let name = peer.alias ?? peer.claimedName
+        banner = Banner(style: .info, title: String(localized: "Paired with “\(name)”"),
+                        message: String(localized: "You can now send files to each other without a code."))
+    }
+
     private func facts(of session: PairingSession, result: PairingResult) -> PairingFacts {
         let now = clock()
         let answer = codeAnswers[session.operation]
@@ -1300,7 +1364,8 @@ public final class AppModel {
             receiverStopped(reason)
         case let .policyChanged(policy, accept, everyoneUntil):
             receiver = receiver.map {
-                ReceiverInfo(port: $0.port, instance: $0.instance, policy: policy, accept: accept, everyoneUntil: everyoneUntil)
+                ReceiverInfo(port: $0.port, instance: $0.instance, policy: policy, accept: accept,
+                             everyoneUntil: everyoneUntil, pairRequests: $0.pairRequests)
             }
             if visibility == .everyone, policy == .trustedOnly {
                 visibility = .pairedOnly
@@ -1362,7 +1427,7 @@ public final class AppModel {
         case let .promptOpened(prompt):
             guard !prompts.contains(where: { $0.promptId == prompt.promptId }) else { break }
             prompts.append(prompt)
-            if case let .offer(_, transferId, _, _, files, _, _, _) = prompt,
+            if case let .offer(_, transferId, _, _, _, _, files, _, _, _) = prompt,
                let r = active.first(where: { $0.transferId == transferId && $0.direction == .incoming }) {
                 r.fileNames = files.map(\.name)
             }
@@ -1410,6 +1475,8 @@ public final class AppModel {
                 break
             }
             pairingFinished(operation, result)
+        case let .devicePaired(operation, peer):
+            devicePaired(operation, peer)
         case let .sessionClosed(peer, code):
             if code == "not_authorized" { noticeRefused(peer) }
         case let .warning(message):
@@ -1472,7 +1539,7 @@ public final class AppModel {
 
     private func offerFileNames(_ transferId: String) -> [String]? {
         for prompt in prompts {
-            if case let .offer(_, id, _, _, files, _, _, _) = prompt, id == transferId {
+            if case let .offer(_, id, _, _, _, _, files, _, _, _) = prompt, id == transferId {
                 return files.map(\.name)
             }
         }
@@ -1664,7 +1731,7 @@ extension Prompt {
     /// The prompt id.
     public var promptId: UInt64 {
         switch self {
-        case let .offer(id, _, _, _, _, _, _, _): return id
+        case let .offer(id, _, _, _, _, _, _, _, _, _): return id
         case let .code(id, _, _, _, _, _): return id
         }
     }

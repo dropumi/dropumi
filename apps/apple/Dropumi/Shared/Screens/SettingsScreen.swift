@@ -120,6 +120,18 @@ struct SettingsScreen: View {
                     .foregroundStyle(DS.textSecondary)
                     .monospacedDigit()
             }
+            SettingsRow(
+                symbol: Icons.pair, title: "Let unpaired devices ask to pair",
+                subtitle: Text("Devices that aren't paired can ask to pair and send while Dropumi is open. You compare a code first.")
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { model.pairRequests },
+                    set: { value in Task { await model.setPairRequests(value) } }))
+                    .labelsHidden()
+                    .disabled(model.visibility == .off)
+                    .accessibilityLabel(Text("Let unpaired devices ask to pair"))
+                    .accessibilityIdentifier("settings.pairRequests")
+            }
         }
     }
 

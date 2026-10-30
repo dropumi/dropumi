@@ -296,9 +296,10 @@ private func makeModel(inbox: ShareInbox? = nil) throws -> (AppModel, FakeCoreCl
         let (model, core) = try makeModel()
         await model.finishOnboarding()
         #expect(core.calls.first == .startReceiving(
-            ReceiveOptions(policy: .trustedOnly, accept: .prompt, port: nil, advertise: true)))
+            ReceiveOptions(policy: .trustedOnly, accept: .prompt, port: nil, advertise: true, pairRequests: true)))
         #expect(model.visibility == .pairedOnly)
         #expect(!model.autoAcceptPaired)
+        #expect(model.pairRequests, "pair requests are on by default")
     }
 
     @Test func everyoneRevertsWhenTheCoreEndsTheWindow() async throws {
@@ -346,16 +347,16 @@ private func makeModel(inbox: ShareInbox? = nil) throws -> (AppModel, FakeCoreCl
         let copy = model.paths.outgoingDir.appendingPathComponent("photo.heic")
         try Data([1, 2, 3]).write(to: copy)
         model.addToDraft([OutgoingFile(url: copy, securityScoped: false, staged: true)])
-        await model.sendDraft(to: .nearby(instance: "dropumi-00000001"), targetName: "Pixel 8", allowUnverified: false)
+        await model.sendDraft(to: .nearby(instance: "dropumi-00000001"), targetName: "Pixel 8", pair: false)
         #expect(model.draft.isEmpty)
         #expect(model.active.count == 1)
         #expect(FileManager.default.fileExists(atPath: copy.path), "the core still reads it")
-        guard case let .send(_, paths, allowUnverified) = core.calls.last else {
+        guard case let .send(_, paths, allowUnverified, pair) = core.calls.last else {
             Issue.record("no send")
             return
         }
         #expect(paths == [copy.path])
-        #expect(!allowUnverified)
+        #expect(!allowUnverified && !pair)
         model.apply([.transferFinished(operation: 1, direction: .outgoing, result: Fixtures.result(.completed))])
         #expect(!FileManager.default.fileExists(atPath: copy.path))
     }
@@ -365,13 +366,90 @@ private func makeModel(inbox: ShareInbox? = nil) throws -> (AppModel, FakeCoreCl
         let file = model.paths.outgoingDir.appendingPathComponent("x.bin")
         try Data([1]).write(to: file)
         model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: true)])
-        await model.sendDraft(to: .nearby(instance: "i"), targetName: "X", allowUnverified: false)
+        await model.sendDraft(to: .nearby(instance: "i"), targetName: "X", pair: false)
         let record = try #require(model.active.first)
         model.cancel(record)
         for _ in 0..<100 where core.operation(1)?.cancelled != true {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(core.operation(1)?.cancelled == true)
+    }
+
+    // MARK: Pair and send (ADR-0015)
+
+    @Test func sendingToADeviceThatIsNotPairedAsksToPair() async throws {
+        let (model, core) = try makeModel()
+        let file = model.paths.outgoingDir.appendingPathComponent("x.bin")
+        try Data([1]).write(to: file)
+        model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: true)])
+        await model.sendDraft(to: .nearby(instance: "i"), targetName: "X", pair: true)
+        guard case let .send(_, _, allowUnverified, pair) = core.calls.last else {
+            Issue.record("no send")
+            return
+        }
+        #expect(pair && !allowUnverified, "pair and send, never a plain unverified send")
+    }
+
+    @Test func pairAndAcceptAnswersAPairRequest() async throws {
+        let (model, core) = try makeModel()
+        let request = Fixtures.offer(pairRequest: true)
+        model.apply([.promptOpened(prompt: request)])
+        await model.pairAndAccept(request)
+        #expect(core.calls == [.pairAndAccept(1)])
+        #expect(!core.calls.contains { if case .trust = $0 { return true } else { return false } },
+                "the core stores trust, never the app")
+    }
+
+    @Test func acceptOnceAndDeclineAnswerAPairRequestAsAnOffer() async throws {
+        let (model, core) = try makeModel()
+        let request = Fixtures.offer(pairRequest: true, canAcceptOnce: true)
+        model.apply([.promptOpened(prompt: request)])
+        await model.answer(request, yes: true)
+        await model.answer(Fixtures.offer(id: 2, pairRequest: true), yes: false)
+        #expect(core.calls == [.answerOffer(1, true), .answerOffer(2, false)])
+    }
+
+    @Test func pairAndAcceptIgnoresAnOfferThatIsNotAPairRequest() async throws {
+        let (model, core) = try makeModel()
+        model.apply([.promptOpened(prompt: Fixtures.offer())])
+        await model.pairAndAccept(Fixtures.offer())
+        #expect(core.calls.isEmpty)
+    }
+
+    @Test func pairAndAcceptToAClosedPromptRemovesIt() async throws {
+        let (model, core) = try makeModel()
+        let request = Fixtures.offer(pairRequest: true)
+        model.apply([.promptOpened(prompt: request)])
+        core.failures["pairAndAccept"] = .PromptNotFound
+        await model.pairAndAccept(request)
+        #expect(model.prompts.isEmpty)
+        #expect(model.banner == nil)
+    }
+
+    @Test func turningPairRequestsOffChangesTheRunningReceiver() async throws {
+        let (model, core) = try makeModel()
+        await model.finishOnboarding()
+        await model.setVisibility(.everyone)
+        let before = core.calls.count
+        await model.setPairRequests(false)
+        #expect(Array(core.calls.dropFirst(before)) == [.setPairRequests(false)],
+                "only the pair-request setting changes: the Everyone window keeps running")
+        #expect(model.receiver?.pairRequests == false)
+        #expect(!model.pairRequests)
+    }
+
+    @Test func aPairingByPairAndSendShowsABannerOnTheReceiver() async throws {
+        let (model, _) = try makeModel()
+        model.apply([.devicePaired(operation: nil, peer: Fixtures.peer(name: "Maya", trusted: true, alias: "Maya"))])
+        #expect(model.banner?.title == "Paired with “Maya”")
+    }
+
+    @Test func thePairingScreensOwnPairingShowsNoBanner() async throws {
+        let (model, _) = try makeModel()
+        await model.pair(with: .address(address: "10.0.0.2:47321", expectFingerprint: nil), name: "Maya")
+        let operation = try #require(model.pairing?.operation)
+        model.apply([.devicePaired(operation: operation, peer: Fixtures.peer(trusted: true, alias: "Maya"))])
+        #expect(model.banner == nil)
     }
 
     @Test func historyPersistsAndClears() async throws {

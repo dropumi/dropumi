@@ -33,14 +33,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func offer(_ prompt: Prompt) {
-        guard case let .offer(id, _, peer, _, _, fileCount, _, _) = prompt else { return }
+        guard case let .offer(id, _, peer, _, pairRequest, _, _, fileCount, _, _) = prompt else { return }
         guard !NSApp.isActive else { return }
         let label = PeerLabel(peer: peer)
         let content = UNMutableNotificationContent()
-        content.title = String(localized: "Incoming files")
-        content.body = label.verified
-            ? String(localized: "\(label.title) wants to send you \(fileCount) files.")
-            : String(localized: "An unverified device wants to send you \(fileCount) files.")
+        if pairRequest {
+            // The name is only a claim until the codes are compared.
+            content.title = String(localized: "Pair and receive?")
+            content.body = String(localized: "A device asks to pair and send you \(fileCount) files.")
+        } else {
+            content.title = String(localized: "Incoming files")
+            content.body = label.verified
+                ? String(localized: "\(label.title) wants to send you \(fileCount) files.")
+                : String(localized: "An unverified device wants to send you \(fileCount) files.")
+        }
         content.sound = .default
         post(UNNotificationRequest(identifier: "offer-\(id)", content: content, trigger: nil))
     }

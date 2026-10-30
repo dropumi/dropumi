@@ -95,6 +95,16 @@ enum UITestScenario: String, CaseIterable {
     case refusedDevice = "refused-device"
     /// Paired devices, with none.
     case pairedDevicesEmpty = "paired-devices-empty"
+    // Pair and send (ADR-0015).
+    /// A device that isn't paired asks to pair and send (Paired only: no
+    /// "Accept once").
+    case pairRequest = "pair-request"
+    /// The same in Everyone mode: "Accept once" is offered.
+    case pairRequestOnce = "pair-request-once"
+    /// This device sends to one that isn't paired: "Pair and send?".
+    case codePairAndSend = "code-pair-and-send"
+    /// A pair and send this device received ended with a pairing.
+    case pairedBySend = "paired-by-send"
 
     static let argument = "-dropumi-scenario"
     static let armDelayArgument = "-dropumi-arm-delay-ms"
@@ -204,6 +214,20 @@ enum UITestScenario: String, CaseIterable {
                     files: [OfferedFile(name: "Lease-draft.pdf", size: 2_300_000)])))
         case .codePairing:
             core.emit(.promptOpened(prompt: Fixtures.code()))
+        case .pairRequest, .pairRequestOnce:
+            let files = [
+                OfferedFile(name: "Beach-trip.mov", size: 18_200_000),
+                OfferedFile(name: "IMG_2041.heic", size: 4_100_000),
+            ]
+            core.emit(
+                .offerReceived(transferId: "ee", peer: Fixtures.peer(), files: 2, totalBytes: 22_300_000),
+                .promptOpened(prompt: Fixtures.offer(
+                    id: 5, transferId: "ee", pairRequest: true, canAcceptOnce: self == .pairRequestOnce,
+                    files: files)))
+        case .codePairAndSend:
+            core.emit(.promptOpened(prompt: Fixtures.code(purpose: .pairAndSend)))
+        case .pairedBySend:
+            core.emit(.devicePaired(operation: nil, peer: Fixtures.peer(trusted: true, alias: "Maya's iPhone")))
         case .transfers:
             core.emit(
                 .offerReceived(transferId: "cc", peer: paired, files: 1, totalBytes: 4_100_000),
