@@ -27,6 +27,9 @@ pub enum Intent {
     Transfer,
     /// Pair devices (exchange trust after SAS confirmation).
     Pair,
+    /// Pair and send in one session (ADR-0015): both users confirm the SAS,
+    /// then trust is stored on both sides and the files follow.
+    PairTransfer,
 }
 
 impl Intent {
@@ -36,6 +39,7 @@ impl Intent {
         match self {
             Self::Transfer => 1,
             Self::Pair => 2,
+            Self::PairTransfer => 3,
         }
     }
 
@@ -45,6 +49,7 @@ impl Intent {
         match code {
             1 => Some(Self::Transfer),
             2 => Some(Self::Pair),
+            3 => Some(Self::PairTransfer),
             _ => None,
         }
     }
@@ -70,4 +75,20 @@ pub struct Peer {
     pub trust: TrustLevel,
     /// Declared capabilities.
     pub capabilities: PeerCapabilities,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intent_codes_round_trip_and_unknown_codes_are_refused() {
+        for intent in [Intent::Transfer, Intent::Pair, Intent::PairTransfer] {
+            assert_eq!(Intent::from_code(intent.code()), Some(intent));
+        }
+        assert_eq!(Intent::PairTransfer.code(), 3);
+        for code in [0, 4, u64::MAX] {
+            assert_eq!(Intent::from_code(code), None);
+        }
+    }
 }

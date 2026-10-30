@@ -68,6 +68,19 @@ pub enum DenyReason {
     NotTrusted,
     /// A pairing request arrived while no pairing window is open.
     PairingClosed,
+    /// A pair-and-send request arrived at a receiver that does not take
+    /// pair requests (ADR-0015).
+    PairRequestsOff,
+}
+
+/// What a listener admits besides its transfer policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionAccess {
+    /// A one-shot pairing window is open (PAIR intents).
+    pub pairing_window_open: bool,
+    /// The receiver takes pair-and-send requests (PAIR_TRANSFER intents,
+    /// ADR-0015).
+    pub pair_requests: bool,
 }
 
 /// Result of [`authorize`].
@@ -91,18 +104,20 @@ pub enum Authorization {
 /// | Pair, window closed | deny | deny |
 /// | Transfer, TrustedOnly | allow | deny |
 /// | Transfer, Everyone (not expired) | allow | allow (unverified) |
+/// | PairTransfer, pair requests on (mode not Off) | allow | allow (unverified) |
+/// | PairTransfer, otherwise | deny | deny |
 #[must_use]
 pub fn authorize(
     policy: &TransferPolicy,
     now: Timestamp,
     trust: TrustLevel,
     intent: Intent,
-    pairing_window_open: bool,
+    access: SessionAccess,
 ) -> Authorization {
     let verified = trust.is_trusted();
     match intent {
         Intent::Pair => {
-            if pairing_window_open {
+            if access.pairing_window_open {
                 Authorization::Allow { verified }
             } else {
                 Authorization::Deny(DenyReason::PairingClosed)
@@ -114,7 +129,28 @@ pub fn authorize(
             PolicyMode::TrustedOnly => Authorization::Deny(DenyReason::NotTrusted),
             PolicyMode::Everyone { .. } => Authorization::Allow { verified },
         },
+        Intent::PairTransfer => match policy.effective_mode(now) {
+            PolicyMode::Off => Authorization::Deny(DenyReason::ReceiverOff),
+            _ if access.pair_requests => Authorization::Allow { verified },
+            _ => Authorization::Deny(DenyReason::PairRequestsOff),
+        },
     }
+}
+
+/// Whether a pair-and-send offer may also be accepted without pairing:
+/// only where a plain transfer from this peer would be authorized now.
+#[must_use]
+pub fn may_accept_once(policy: &TransferPolicy, now: Timestamp, trust: TrustLevel) -> bool {
+    matches!(
+        authorize(
+            policy,
+            now,
+            trust,
+            Intent::Transfer,
+            SessionAccess::default()
+        ),
+        Authorization::Allow { .. }
+    )
 }
 
 /// How an authorized offer is handled.
@@ -126,6 +162,16 @@ pub enum Consent {
     Ask,
     /// Reject without asking.
     AutoReject,
+}
+
+/// How a pair-and-send offer is handled: it creates trust, so it is never
+/// accepted automatically, whoever the peer is.
+#[must_use]
+pub const fn pair_request_consent(accept: AcceptMode) -> Consent {
+    match accept {
+        AcceptMode::Never => Consent::AutoReject,
+        AcceptMode::AutoTrusted | AcceptMode::Prompt => Consent::Ask,
+    }
 }
 
 /// Decides how an authorized offer is handled.
@@ -166,13 +212,28 @@ mod tests {
             ] {
                 let policy = TransferPolicy { mode, accept };
                 for trust in [TrustLevel::Trusted, TrustLevel::Unverified] {
-                    for intent in [Intent::Transfer, Intent::Pair] {
-                        for window in [false, true] {
-                            let got = authorize(&policy, now, trust, intent, window);
+                    for intent in [Intent::Transfer, Intent::Pair, Intent::PairTransfer] {
+                        for (window, requests) in
+                            [(false, false), (false, true), (true, false), (true, true)]
+                        {
+                            let access = SessionAccess {
+                                pairing_window_open: window,
+                                pair_requests: requests,
+                            };
+                            let got = authorize(&policy, now, trust, intent, access);
                             let verified = trust.is_trusted();
                             let expected = match (intent, policy.effective_mode(now)) {
                                 (Intent::Pair, _) if window => Authorization::Allow { verified },
                                 (Intent::Pair, _) => Authorization::Deny(DenyReason::PairingClosed),
+                                (Intent::PairTransfer, PolicyMode::Off) => {
+                                    Authorization::Deny(DenyReason::ReceiverOff)
+                                }
+                                (Intent::PairTransfer, _) if requests => {
+                                    Authorization::Allow { verified }
+                                }
+                                (Intent::PairTransfer, _) => {
+                                    Authorization::Deny(DenyReason::PairRequestsOff)
+                                }
                                 (Intent::Transfer, PolicyMode::Off) => {
                                     Authorization::Deny(DenyReason::ReceiverOff)
                                 }
@@ -186,7 +247,10 @@ mod tests {
                                     Authorization::Allow { verified }
                                 }
                             };
-                            assert_eq!(got, expected, "{mode:?} {trust:?} {intent:?} {window}");
+                            assert_eq!(
+                                got, expected,
+                                "{mode:?} {trust:?} {intent:?} {window} {requests}"
+                            );
                         }
                     }
                 }
@@ -205,7 +269,7 @@ mod tests {
                 Timestamp(10),
                 TrustLevel::Unverified,
                 Intent::Transfer,
-                false
+                SessionAccess::default()
             ),
             Authorization::Deny(DenyReason::NotTrusted)
         );
@@ -215,10 +279,42 @@ mod tests {
                 Timestamp(9),
                 TrustLevel::Unverified,
                 Intent::Transfer,
-                false
+                SessionAccess::default()
             ),
             Authorization::Allow { verified: false }
         );
+    }
+
+    #[test]
+    fn pair_request_is_never_auto_accepted() {
+        assert_eq!(pair_request_consent(AcceptMode::Prompt), Consent::Ask);
+        assert_eq!(pair_request_consent(AcceptMode::AutoTrusted), Consent::Ask);
+        assert_eq!(pair_request_consent(AcceptMode::Never), Consent::AutoReject);
+    }
+
+    #[test]
+    fn accept_once_only_where_a_transfer_is_authorized() {
+        let now = Timestamp(50);
+        for mode in MODES {
+            let policy = TransferPolicy {
+                mode,
+                accept: AcceptMode::Prompt,
+            };
+            for trust in [TrustLevel::Trusted, TrustLevel::Unverified] {
+                let transfer = authorize(
+                    &policy,
+                    now,
+                    trust,
+                    Intent::Transfer,
+                    SessionAccess::default(),
+                );
+                assert_eq!(
+                    may_accept_once(&policy, now, trust),
+                    matches!(transfer, Authorization::Allow { .. }),
+                    "{mode:?} {trust:?}"
+                );
+            }
+        }
     }
 
     #[test]
