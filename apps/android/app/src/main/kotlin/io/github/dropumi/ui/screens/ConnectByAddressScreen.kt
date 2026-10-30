@@ -4,8 +4,9 @@
 // networks where discovery does not work and for devices that are not
 // listed nearby. The address needs a port from 1 to 65535 (fixes Apple gap
 // 6). An optional fingerprint pin (at least 24 characters) is checked
-// before anything is sent; without one, both screens show a code to
-// compare first (`allowUnverified`). Its pair mode (PairByAddressScreen) is
+// before anything is sent; without one, the other device is asked to pair
+// and receive (pair and send, ADR-0015): both screens show a code to
+// compare first, and the devices pair when it matches. Its pair mode (PairByAddressScreen) is
 // opened from the pairing screen, for devices that are not listed.
 package io.github.dropumi.ui.screens
 
@@ -102,7 +103,7 @@ fun ConnectByAddressScreen(state: AppState, picking: DocumentPicking) {
                     if (!guard.allowSend()) return@PrimaryButton
                     sending = true
                     scope.launch {
-                        model.sendDraft(t, name, allowUnverified = true)
+                        model.sendDraft(t, name, pair = true)
                         sending = false
                         if (model.state.value.draft.isEmpty()) router.openTransfers()
                     }

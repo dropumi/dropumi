@@ -93,7 +93,7 @@ class BackgroundTest {
     private suspend fun Setup.sendOneFile(name: String = "x.bin"): ULong {
         val file = File(root, name).also { it.writeBytes(byteArrayOf(1)) }
         model.addToDraft(listOf(OutgoingFile(name, 1u, OutgoingFile.Source.Path(file.path))))
-        model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         return requireNotNull(model.state.value.active.first().operation)
     }
 
@@ -250,7 +250,7 @@ class BackgroundTest {
         s.model.addDocuments(listOf("content://com.example.files/a.txt", "content://com.example.files/b.txt"))
         val file = File(s.root, "c.bin").also { it.writeBytes(byteArrayOf(1)) }
         s.model.addToDraft(listOf(OutgoingFile("c.bin", 1u, OutgoingFile.Source.Path(file.path))))
-        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         val start = s.services.starts.single()
         assertEquals(ServiceKind.TRANSFER, start.kind)
         assertEquals(
@@ -277,7 +277,7 @@ class BackgroundTest {
     private suspend fun Setup.sendOneFileThatMayEnd() {
         val file = File(root, "x.bin").also { it.writeBytes(byteArrayOf(1)) }
         model.addToDraft(listOf(OutgoingFile("x.bin", 1u, OutgoingFile.Source.Path(file.path))))
-        model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
     }
 
     /** Accept (the user's tap, so in front) starts the service; Decline does not. */

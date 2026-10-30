@@ -46,7 +46,14 @@ object ErrorCatalog {
         )
         ErrorCode.NOT_AUTHORIZED -> ErrorText(
             "Only paired devices",
-            "The other device only accepts files from devices it has paired with.",
+            "The other device only accepts files from devices it has paired with. " +
+                "Open Pair a device on both devices.",
+            false,
+        )
+        ErrorCode.PAIR_REQUEST_UNSUPPORTED -> ErrorText(
+            "Update Dropumi on the other device",
+            "That device runs an older Dropumi that can't pair while sending. " +
+                "Open Pair a device on both devices instead.",
             false,
         )
         // Both devices get this code, whoever said no, so it blames no one.

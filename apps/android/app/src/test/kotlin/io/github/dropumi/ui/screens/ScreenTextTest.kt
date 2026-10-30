@@ -36,6 +36,7 @@ class ScreenTextTest {
     ) = AppState(
         visibility = visibility,
         autoAcceptPaired = false,
+        pairRequests = true,
         appearance = Appearance.SYSTEM,
         onboarded = true,
         receiver = receiver,
@@ -96,9 +97,9 @@ class ScreenTextTest {
         val now = 1_000_000L
         assertEquals("Starting…", ScreenText.visibilityLabel(state(), now))
         assertEquals("Not receiving", ScreenText.visibilityLabel(state(ReceiveVisibility.OFF), now))
-        val paired = ReceiverInfo(47321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null)
+        val paired = ReceiverInfo(47321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, true)
         assertEquals("Paired devices only", ScreenText.visibilityLabel(state(receiver = paired), now))
-        val everyone = ReceiverInfo(47321u, null, ReceivePolicy.Everyone(10u), AcceptMode.PROMPT, (now + 125_000).toULong())
+        val everyone = ReceiverInfo(47321u, null, ReceivePolicy.Everyone(10u), AcceptMode.PROMPT, (now + 125_000).toULong(), true)
         assertEquals("Everyone · 2:05", ScreenText.visibilityLabel(state(ReceiveVisibility.EVERYONE, everyone), now))
         // Browse-only devices are not listed nearby, so the caption does not say others see the name.
         assertFalse(ScreenText.visibilityCaption(state(), now).contains("see this device's name"))

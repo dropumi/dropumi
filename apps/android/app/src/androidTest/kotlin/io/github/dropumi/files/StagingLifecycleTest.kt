@@ -67,7 +67,7 @@ class StagingLifecycleTest {
                     runBlocking(main) {
                         model.start()
                         assertEquals(1, model.addDocuments(listOf(uri)))
-                        model.sendDraft(SendTarget.Address("127.0.0.1:$port", null), "receiver", allowUnverified = false)
+                        model.sendDraft(SendTarget.Address("127.0.0.1:$port", null), "receiver", pair = false)
                     }
                     assertEquals("one staged copy while it is sent", 1, outgoing.list()?.size)
                     val entry = runBlocking {

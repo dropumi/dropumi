@@ -240,7 +240,7 @@ class DocumentGuardTest {
             val bytes = ByteArray(300_000) { (it % 251).toByte() }
             val file = File(core.root, "doc.bin").apply { writeBytes(bytes) }
             val uri = provider.add("doc", TestDocumentsProvider.Doc("Holiday photo.jpg", bytes.size.toLong(), file = file))
-            core.client.send(SendTarget.Address("127.0.0.1:$port", null), listOf(SendItem.Stream(allowed(uri))), false)
+            core.client.send(SendTarget.Address("127.0.0.1:$port", null), listOf(SendItem.Stream(allowed(uri))), false, false)
             assertEquals(TransferStatus.COMPLETED, core.finished(Direction.OUTGOING).status)
             assertEquals(TransferStatus.COMPLETED, receiver.finished(Direction.INCOMING).status)
             val received = File(receiver.paths.receiveDir, "Holiday photo.jpg")
@@ -258,7 +258,7 @@ class DocumentGuardTest {
             val uri = provider.add("pipe", TestDocumentsProvider.Doc("From a pipe.txt", null, pipe = bytes))
             val prepared = AndroidDocuments(source, guard, staging()).prepare(uri) as Documents.Prepared.Staged
             assertEquals(core.paths.outgoingDir.canonicalFile, prepared.folder.canonicalFile.parentFile)
-            core.client.send(SendTarget.Address("127.0.0.1:$port", null), listOf(prepared.item), false)
+            core.client.send(SendTarget.Address("127.0.0.1:$port", null), listOf(prepared.item), false, false)
             assertEquals(TransferStatus.COMPLETED, core.finished(Direction.OUTGOING).status)
             assertEquals(TransferStatus.COMPLETED, receiver.finished(Direction.INCOMING).status)
             assertArrayEquals(bytes, File(receiver.paths.receiveDir, "From a pipe.txt").readBytes())

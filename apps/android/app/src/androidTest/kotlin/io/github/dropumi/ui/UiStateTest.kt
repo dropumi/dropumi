@@ -3,7 +3,8 @@
 // UI state tests (fake core): the main screens in each scenario, the
 // phone and tablet layouts, large text, and the Accessibility Test
 // Framework's checks (touch targets, contrast, labels) on Nearby, the
-// unverified offer, the code screen, Transfers and Pair a device.
+// unverified offer, the code screen, Transfers, Pair a device, and the
+// pair-and-send prompts and Settings switch (ADR-0015).
 // MainActivity runs on the fake core with temporary folders; these results
 // say nothing about the real core, the network or OS permissions. In the
 // pairing tests the fake core pairs like the core, and every outcome comes
@@ -15,6 +16,9 @@ import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -545,6 +549,106 @@ class UiStateTest {
             assertEquals(window, fake.core.windowOperation)
         }
     }
+
+    // Pair and send (UI state tests, fake core; ADR-0015)
+
+    /**
+     * UI state test (fake core): a pair request shows the claimed name as a
+     * claim, the fingerprint and the code; under Paired only it offers no
+     * "Accept once"; Decline is never held back; "Pair & accept" is armed
+     * and calls pairAndAccept. Nothing is answered without a tap.
+     */
+    @Test
+    @UseScenario(Scenario.OFFER_PAIR_REQUEST)
+    fun pairRequestShowsTheClaimAndPairsOnlyOnATap() {
+        launchShowing("prompt.pairRequest").use {
+            compose.onNodeWithText("Pair and receive?").assertExists()
+            compose.onNodeWithText("“Maya's phone” wants to pair and send you 2 files.").assertExists()
+            compose.onNodeWithTag("prompt.claim").assertExists()
+            compose.onNodeWithTag("prompt.fingerprint").assertExists()
+            compose.onNodeWithText("Compare this code with the sender's screen").assertExists()
+            compose.onNodeWithTag("code.digits").assertExists()
+            compose.onNodeWithText(
+                "Pair only if both screens show the same code. Paired devices can send to each other without a code.",
+            ).assertExists()
+            assertFalse("no Accept once under Paired only", exists("offer.acceptOnce"))
+            compose.onNodeWithTag("offer.decline").assertIsEnabled()
+            compose.waitUntil(TIMEOUT_MS) { enabled("offer.pairAccept") }
+            assertTrue("never answered by itself", fake.core.calls.none { it is Call.AnswerOffer || it is Call.PairAndAccept })
+            compose.onNodeWithTag("offer.pairAccept").performClick()
+            compose.waitUntil(TIMEOUT_MS) { Call.PairAndAccept(Scenario.PAIR_REQUEST_PROMPT) in fake.core.calls }
+            assertTrue(fake.core.calls.none { it is Call.AnswerOffer || it is Call.Trust })
+        }
+    }
+
+    @Test
+    @UseScenario(Scenario.OFFER_PAIR_REQUEST)
+    fun pairRequestPassesAccessibilityChecks() {
+        launchShowing("prompt.pairRequest").use {
+            compose.waitUntil(TIMEOUT_MS) { enabled("offer.pairAccept") }
+            checkAccessibility()
+        }
+    }
+
+    /** UI state test (fake core): where the core allows it, "Accept once" accepts without pairing. */
+    @Test
+    @UseScenario(Scenario.OFFER_PAIR_REQUEST_ONCE)
+    fun pairRequestAcceptOnceAcceptsWithoutPairing() {
+        launchShowing("prompt.pairRequest").use {
+            compose.onNodeWithTag("offer.pairAccept").assertExists()
+            compose.waitUntil(TIMEOUT_MS) { enabled("offer.acceptOnce") }
+            compose.onNodeWithTag("offer.acceptOnce").performClick()
+            compose.waitUntil(TIMEOUT_MS) { Call.AnswerOffer(Scenario.PAIR_REQUEST_PROMPT, true) in fake.core.calls }
+            assertTrue(fake.core.calls.none { it is Call.PairAndAccept })
+        }
+    }
+
+    @Test
+    @UseScenario(Scenario.OFFER_PAIR_REQUEST_ONCE)
+    fun pairRequestWithAcceptOncePassesAccessibilityChecks() {
+        launchShowing("prompt.pairRequest").use {
+            compose.waitUntil(TIMEOUT_MS) { enabled("offer.acceptOnce") && enabled("offer.pairAccept") }
+            checkAccessibility()
+        }
+    }
+
+    /** UI state test (fake core): the sender's code for a pair and send. */
+    @Test
+    @UseScenario(Scenario.CODE_PAIR_AND_SEND)
+    fun pairAndSendCodeExplainsWhatHappens() {
+        launchShowing("prompt.code").use {
+            compose.onNodeWithText("Pair and send?").assertExists()
+            compose.onNodeWithText(
+                "Check that “Pixel 8” shows the same code. If it does, both devices pair and your files are sent.",
+            ).assertExists()
+            compose.onNodeWithTag("code.mismatch").assertExists()
+            compose.waitUntil(TIMEOUT_MS) { enabled("code.match") }
+            checkAccessibility()
+        }
+    }
+
+    /** UI state test (fake core): the switch is on by default, changes the running receiver, and is off while receiving is Off. */
+    @Test
+    fun pairRequestsSwitchInSettings() {
+        launchShowing("tab.settings").use {
+            compose.onNodeWithTag("tab.settings").performClick()
+            compose.waitUntil(TIMEOUT_MS) { exists("settings.pairRequests") }
+            compose.onNodeWithText("Let unpaired devices ask to pair").assertExists()
+            compose.onNodeWithText(
+                "Devices that aren't paired can ask to pair and send while Dropumi is open. You compare a code first.",
+            ).assertExists()
+            compose.onNodeWithTag("settings.pairRequests").performScrollTo().assertIsOn().assertIsEnabled()
+            checkAccessibility()
+            compose.onNodeWithTag("settings.pairRequests").performClick()
+            compose.waitUntil(TIMEOUT_MS) { Call.SetPairRequests(false) in fake.core.calls }
+            compose.onNodeWithTag("settings.pairRequests").assertIsOff()
+            compose.onNodeWithText("Off").performClick()
+            compose.waitUntil(TIMEOUT_MS) { !enabled("settings.pairRequests") }
+        }
+    }
+
+    private fun enabled(tag: String): Boolean =
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes().singleOrNull()?.config?.contains(SemanticsProperties.Disabled) == false
 
     private companion object {
         const val TIMEOUT_MS = 10_000L

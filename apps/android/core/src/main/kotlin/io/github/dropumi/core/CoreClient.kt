@@ -53,16 +53,27 @@ interface CoreClient {
     fun stopAccepting()
     fun stopReceiving()
     fun setReceivePolicy(policy: ReceivePolicy, accept: AcceptMode): ReceiverInfo
+
+    /** Whether devices that are not paired may ask to pair and send (ADR-0015). */
+    fun setPairRequests(on: Boolean): ReceiverInfo
     fun cancelIncoming(transferId: String): Boolean
 
     fun answerOffer(promptId: ULong, accept: Boolean)
     fun answerCode(promptId: ULong, confirmed: Boolean)
+
+    /** Answers a pair request: pair with the sender and accept its files. */
+    fun pairAndAccept(promptId: ULong)
     fun pendingPrompts(): List<Prompt>
 
     /** A page of an offer's files (an offer prompt carries the first 200). */
     fun offerFiles(promptId: ULong, offset: UInt, limit: UInt): List<OfferedFile>
 
-    fun send(target: SendTarget, items: List<SendItem>, allowUnverified: Boolean): CoreOperation
+    /**
+     * Sends [items]. With [pair] (pair and send, ADR-0015), a receiver that is
+     * not paired is asked to pair first; [allowUnverified] is for tests that
+     * send to CLI receivers in Everyone mode.
+     */
+    fun send(target: SendTarget, items: List<SendItem>, allowUnverified: Boolean, pair: Boolean): CoreOperation
     fun pair(target: SendTarget): CoreOperation
     fun openPairingWindow(minutes: UInt): CoreOperation
 

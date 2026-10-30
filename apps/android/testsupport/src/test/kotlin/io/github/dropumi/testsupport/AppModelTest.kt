@@ -104,12 +104,15 @@ class AppModelTest {
      * configuration). [io] is the test's own scheduler unless a test needs a
      * fake call to block on a real thread (CallGate).
      */
-    private fun TestScope.makeModel(io: CoroutineDispatcher = StandardTestDispatcher(testScheduler)): Setup {
+    private fun TestScope.makeModel(
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        settings: MemorySettingsStore = MemorySettingsStore(sdkInt = 36),
+    ): Setup {
         val root = Files.createTempDirectory("dropumi-appmodel").toFile().also(roots::add)
         val core = FakeCoreClient()
         val model = AppModel(
             core = core,
-            settings = MemorySettingsStore(sdkInt = 36),
+            settings = settings,
             historyStore = HistoryStore(File(root, "app/history.json")),
             scope = modelScope(),
             io = io,
@@ -219,6 +222,24 @@ class AppModelTest {
             assertTrue(code.name, text.title.isNotEmpty() && text.message.isNotEmpty())
         }
         assertTrue(ErrorCatalog.text(ErrorCode.PEER_IDENTITY_MISMATCH).isSecurity)
+    }
+
+    /** ADR-0015: a receiver without pair and send, and a receiver that takes only paired devices. */
+    @Test
+    fun pairAndSendErrorsSayWhatToDo() {
+        val unsupported = ErrorCatalog.text(ErrorCode.PAIR_REQUEST_UNSUPPORTED)
+        assertEquals("Update Dropumi on the other device", unsupported.title)
+        assertEquals(
+            "That device runs an older Dropumi that can't pair while sending. Open Pair a device on both devices instead.",
+            unsupported.message,
+        )
+        assertFalse(unsupported.isSecurity)
+        val refused = ErrorCatalog.text(ErrorCode.NOT_AUTHORIZED)
+        assertEquals("Only paired devices", refused.title)
+        assertEquals(
+            "The other device only accepts files from devices it has paired with. Open Pair a device on both devices.",
+            refused.message,
+        )
     }
 
     @Test
@@ -413,7 +434,7 @@ class AppModelTest {
         s.model.finishOnboarding()
         // Not advertised until the NSD host-label gate opens (ADR-0013 D5).
         assertEquals(
-            FakeCoreClient.Call.StartReceiving(ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, false)),
+            FakeCoreClient.Call.StartReceiving(ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, false, true)),
             s.core.calls.first(),
         )
         assertEquals(ReceiveVisibility.PAIRED_ONLY, s.model.state.value.visibility)
@@ -470,7 +491,7 @@ class AppModelTest {
         val folder = File(s.outgoing, "copy-1").also { it.mkdirs() }
         val copy = File(folder, "photo.heic").also { it.writeBytes(byteArrayOf(1, 2, 3)) }
         s.model.addToDraft(listOf(OutgoingFile("photo.heic", 3u, OutgoingFile.Source.Path(copy.path, folder.path))))
-        s.model.sendDraft(SendTarget.Nearby("dropumi-00000001"), "Pixel 8", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("dropumi-00000001"), "Pixel 8", pair = false)
         advanceUntilIdle()
         assertTrue(s.model.state.value.draft.isEmpty())
         assertEquals(1, s.model.state.value.active.size)
@@ -489,7 +510,7 @@ class AppModelTest {
         val s = makeModel()
         val file = File(s.outgoing, "x.bin").also { it.writeBytes(byteArrayOf(1)) }
         s.model.addToDraft(listOf(OutgoingFile("x.bin", 1u, OutgoingFile.Source.Path(file.path))))
-        s.model.sendDraft(SendTarget.Nearby("i"), "X", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "X", pair = false)
         val record = s.model.state.value.active.first()
         s.model.cancel(record)
         advanceUntilIdle()
@@ -890,7 +911,7 @@ class AppModelTest {
         val docs = FakeDocuments(folder)
         val s = makeModel(docs, PendingShare())
         s.model.addDocuments(listOf("content://com.example.files/note.txt", "content://com.example.files/pipe"))
-        s.model.sendDraft(SendTarget.Nearby("i"), "X", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "X", pair = false)
         val send = s.core.calls.single() as FakeCoreClient.Call.Send
         assertTrue(send.items[0] is SendItem.Stream)
         assertEquals(listOf(File(folder, "pipe").path), send.paths)
@@ -919,7 +940,7 @@ class AppModelTest {
                 NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.FAILED, transferId = null)),
             )
         }
-        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", pair = false)
         advanceUntilIdle()
         assertTrue("the send was made", s.core.calls.any { it is FakeCoreClient.Call.Send })
         assertTrue("no transfer is left connecting", s.model.state.value.active.isEmpty())
@@ -942,7 +963,7 @@ class AppModelTest {
                 NodeEvent.OfferSent(op, "bb", Fixtures.peer(trusted = true, alias = "Maya"), 1u, 1u),
             )
         }
-        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         advanceUntilIdle()
         val record = s.model.state.value.active.single()
         assertEquals("bb", record.transferId)
@@ -966,7 +987,7 @@ class AppModelTest {
             List(500) { NodeEvent.FileSent(op, "bb", it.toUInt(), FileStatus.STORED) } +
                 NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.COMPLETED, "bb"))
         }
-        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         advanceUntilIdle()
         assertTrue(s.model.state.value.active.isEmpty())
         assertEquals(HistoryEntry.Outcome.COMPLETED, s.model.state.value.history.single().outcome)
@@ -1036,7 +1057,7 @@ class AppModelTest {
     }
 
     /** The receiver's settings as the core resumes it after a window: those it had (Paired only, ask). */
-    private val resumedReceiver = ReceiverInfo(47_321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null)
+    private val resumedReceiver = ReceiverInfo(47_321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, true)
 
     /**
      * A model that receives (Paired only) and has opened a pairing window,
@@ -1553,5 +1574,199 @@ class AppModelTest {
         assertTrue("a name that is not a single component is left alone", outside.exists())
         outside.delete()
         assertTrue(s.model.state.value.history.first().savedAs.isEmpty())
+    }
+
+    // Pair and send (ADR-0015)
+
+    private fun Setup.draftOneFile() {
+        val file = File(outgoing, "x.bin").also { it.writeBytes(byteArrayOf(1)) }
+        model.addToDraft(listOf(OutgoingFile("x.bin", 1u, OutgoingFile.Source.Path(file.path))))
+    }
+
+    private fun FakeCoreClient.sends() = calls.filterIsInstance<FakeCoreClient.Call.Send>()
+
+    /** A device that is not paired is asked to pair; a device that looks like a paired one is not. Never allowUnverified. */
+    @Test
+    fun sendingToAnUnpairedDeviceAsksToPair() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Pixel 8", "dropumi-00000003"))
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Studio Mac", "dropumi-00000002", hintAlias = "Studio Mac"))
+        s.draftOneFile()
+        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", pair = true)
+        val sends = s.core.sends()
+        assertEquals(listOf(true, false, true), sends.map { it.pair })
+        assertTrue("never a plain unverified send", sends.none { it.allowUnverified })
+        assertEquals(SendTarget.Nearby("dropumi-00000003"), sends[0].target)
+        assertEquals(SendTarget.Nearby("dropumi-00000002"), sends[1].target)
+    }
+
+    private fun pairRequest(canAcceptOnce: Boolean = false) =
+        Fixtures.offer(id = 4u, transferId = "pp", pairRequest = true, canAcceptOnce = canAcceptOnce)
+
+    /** Pair & accept, like Accept, counts only once the prompt is armed, and nothing is answered by itself. */
+    @Test
+    fun pairAndAcceptCallsTheCoreOnlyOnceArmed() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.OfferReceived("pp", Fixtures.peer(), 1u, 10u), NodeEvent.PromptOpened(pairRequest())))
+        advanceUntilIdle()
+        assertTrue("never answered by itself", s.core.calls.isEmpty())
+        s.model.pairAndAccept(pairRequest())
+        assertTrue("not armed yet", s.core.calls.isEmpty())
+        s.model.armCurrentPrompt()
+        s.model.pairAndAccept(pairRequest())
+        assertEquals(listOf(FakeCoreClient.Call.PairAndAccept(4u)), s.core.calls)
+        assertEquals(setOf(4uL), s.model.state.value.answered)
+        // Already answered: a second tap does nothing.
+        s.model.pairAndAccept(pairRequest())
+        s.model.answer(pairRequest(), yes = false)
+        assertEquals(1, s.core.calls.size)
+        assertTrue("trust is the core's, never the app's", s.core.calls.none { it is FakeCoreClient.Call.Trust })
+    }
+
+    @Test
+    fun acceptOnceAndDeclineAnswerThePairRequest() = runTest {
+        val once = makeModel()
+        once.model.apply(listOf(NodeEvent.PromptOpened(pairRequest(canAcceptOnce = true))))
+        once.model.armCurrentPrompt()
+        once.model.answer(pairRequest(canAcceptOnce = true), yes = true)
+        assertEquals(listOf(FakeCoreClient.Call.AnswerOffer(4u, true)), once.core.calls)
+
+        val decline = makeModel()
+        decline.model.apply(listOf(NodeEvent.PromptOpened(pairRequest())))
+        // Decline is never held back by the arming.
+        decline.model.answer(pairRequest(), yes = false)
+        assertEquals(listOf(FakeCoreClient.Call.AnswerOffer(4u, false)), decline.core.calls)
+    }
+
+    /** Pair & accept is only for a pair request: an ordinary offer is never answered with it. */
+    @Test
+    fun pairAndAcceptIgnoresOrdinaryOffers() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PromptOpened(Fixtures.offer())))
+        s.model.armCurrentPrompt()
+        s.model.pairAndAccept(Fixtures.offer())
+        assertTrue(s.core.calls.isEmpty())
+    }
+
+    @Test
+    fun secondTapWhilePairingAndAcceptingDoesNothing() = runTest {
+        val s = makeModel(io = Dispatchers.IO)
+        s.model.apply(listOf(NodeEvent.PromptOpened(pairRequest(canAcceptOnce = true))))
+        s.model.armCurrentPrompt()
+        val gate = s.core.holdNext("pairAndAccept")
+        val pairing = async { s.model.pairAndAccept(pairRequest(canAcceptOnce = true)) }
+        gate.reached()
+        assertEquals(setOf(4uL), s.model.state.value.answering)
+        s.model.pairAndAccept(pairRequest(canAcceptOnce = true))
+        s.model.answer(pairRequest(canAcceptOnce = true), yes = true)
+        s.model.back()
+        gate.open()
+        pairing.await()
+        assertEquals(listOf(FakeCoreClient.Call.PairAndAccept(4u)), s.core.calls)
+    }
+
+    @Test
+    fun pairAndAcceptForAClosedPromptRemovesIt() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PromptOpened(pairRequest())))
+        s.model.armCurrentPrompt()
+        s.core.failures["pairAndAccept"] = DropumiException.PromptNotFound()
+        s.model.pairAndAccept(pairRequest())
+        assertTrue(s.model.state.value.prompts.isEmpty())
+        assertNull(s.model.state.value.banner)
+    }
+
+    @Test
+    fun receivingStartsWithPairRequestsFromSettings() = runTest {
+        val on = makeModel()
+        assertTrue("on by default", on.model.state.value.pairRequests)
+        on.model.finishOnboarding()
+        assertTrue(on.core.starts().single().options.pairRequests)
+        assertEquals(true, on.model.state.value.receiver?.pairRequests)
+
+        val off = makeModel(settings = MemorySettingsStore(sdkInt = 36).apply { pairRequests = false })
+        assertFalse(off.model.state.value.pairRequests)
+        off.model.finishOnboarding()
+        assertFalse(off.core.starts().single().options.pairRequests)
+    }
+
+    /** The switch changes only the pair-request setting of a running receiver (no policy call, so Everyone's 10 minutes are not restarted). */
+    @Test
+    fun pairRequestsSwitchChangesTheRunningReceiver() = runTest {
+        val settings = MemorySettingsStore(sdkInt = 36)
+        val s = makeModel(settings = settings)
+        s.model.finishOnboarding()
+        s.model.setPairRequests(false)
+        assertFalse(settings.pairRequests)
+        assertFalse(s.model.state.value.pairRequests)
+        assertEquals(FakeCoreClient.Call.SetPairRequests(false), s.core.calls.last())
+        assertEquals(false, s.model.state.value.receiver?.pairRequests)
+        assertTrue(s.core.calls.none { it is FakeCoreClient.Call.SetReceivePolicy })
+        assertEquals(1, s.core.starts().size)
+        // Not receiving: only the setting changes; the next receiver starts with it.
+        s.model.setVisibility(ReceiveVisibility.OFF)
+        val calls = s.core.calls.size
+        s.model.setPairRequests(true)
+        assertEquals(calls, s.core.calls.size)
+        assertTrue(settings.pairRequests)
+        assertNull(s.model.state.value.banner)
+    }
+
+    /** A receiver the core started with an older pair-request setting is brought in line. */
+    @Test
+    fun staleReceiverIsReconciledWithThePairRequestSetting() = runTest {
+        val (s, window) = receivingWithAPairingWindow()
+        s.model.setPairRequests(false)
+        runCurrent()
+        assertTrue("the core refuses receiver changes during the window", s.core.calls.none { it is FakeCoreClient.Call.SetPairRequests })
+        s.model.apply(listOf(NodeEvent.PairingFinished(window, PairingResult.Cancelled)))
+        // The core resumes the receiver with the settings it had: pair requests on.
+        s.model.apply(listOf(NodeEvent.ReceiverStarted(resumedReceiver)))
+        runCurrent()
+        assertEquals(FakeCoreClient.Call.SetPairRequests(false), s.core.calls.last())
+        assertTrue("the policy already matched", s.core.calls.none { it is FakeCoreClient.Call.SetReceivePolicy })
+        assertEquals(false, s.model.state.value.receiver?.pairRequests)
+    }
+
+    /** On the receiver side (no operation): the paired list is refreshed and a banner says so. */
+    @Test
+    fun devicePairedByAPairRequestShowsABannerAndRefreshesThePairedList() = runTest {
+        val s = makeModel()
+        s.core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya's phone")
+        assertTrue(s.model.state.value.trusted.isEmpty())
+        s.model.apply(listOf(NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya's phone"))))
+        advanceUntilIdle()
+        assertEquals(1, s.model.state.value.trusted.size)
+        val banner = requireNotNull(s.model.state.value.banner)
+        assertEquals(Banner.Style.INFO, banner.style)
+        assertEquals("Paired with “Maya's phone”", banner.title)
+        assertEquals("You can now send files to each other without a code.", banner.message)
+    }
+
+    /** On the sender side: the pairing came with one of this device's sends. */
+    @Test
+    fun devicePairedBySendingShowsABanner() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Pixel 8", "dropumi-00000003"))
+        val op = requireNotNull(s.model.state.value.active.single().operation)
+        s.model.apply(listOf(NodeEvent.DevicePaired(op, Fixtures.peer(name = "Pixel 8", trusted = true, alias = "Pixel 8"))))
+        advanceUntilIdle()
+        assertEquals("Paired with “Pixel 8”", s.model.state.value.banner?.title)
+    }
+
+    /** The pairing screen shows its own result card: no banner for its request. */
+    @Test
+    fun devicePairedByThePairingScreenShowsNoBanner() = runTest {
+        val s = makeModel()
+        s.model.pair(SendTarget.Nearby("dropumi-00000001"), "Maya's phone")
+        val op = requireNotNull(s.model.state.value.pairing).operation
+        s.core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya's phone")
+        s.model.apply(listOf(NodeEvent.DevicePaired(op, Fixtures.peer(trusted = true, alias = "Maya's phone"))))
+        advanceUntilIdle()
+        assertNull(s.model.state.value.banner)
+        assertEquals("the paired list is still refreshed", 1, s.model.state.value.trusted.size)
     }
 }

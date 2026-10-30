@@ -87,10 +87,17 @@ class FakeCoreClient : CoreClient {
         data object StopAccepting : Call
         data object StopReceiving : Call
         data class SetReceivePolicy(val policy: ReceivePolicy, val accept: AcceptMode) : Call
+        data class SetPairRequests(val on: Boolean) : Call
         data class AnswerOffer(val promptId: ULong, val accept: Boolean) : Call
         data class AnswerCode(val promptId: ULong, val confirmed: Boolean) : Call
+        data class PairAndAccept(val promptId: ULong) : Call
         data class OfferFiles(val promptId: ULong, val offset: UInt, val limit: UInt) : Call
-        data class Send(val target: SendTarget, val items: List<SendItem>, val allowUnverified: Boolean) : Call {
+        data class Send(
+            val target: SendTarget,
+            val items: List<SendItem>,
+            val allowUnverified: Boolean,
+            val pair: Boolean,
+        ) : Call {
             /** The path items, in order. */
             val paths: List<String> get() = items.filterIsInstance<SendItem.Path>().map { it.path }
         }
@@ -409,6 +416,7 @@ class FakeCoreClient : CoreClient {
             policy = options.policy,
             accept = options.accept,
             everyoneUntil = null,
+            pairRequests = options.pairRequests,
         )
         synchronized(lock) {
             receiving = info
@@ -437,11 +445,24 @@ class FakeCoreClient : CoreClient {
     override fun setReceivePolicy(policy: ReceivePolicy, accept: AcceptMode): ReceiverInfo {
         note(Call.SetReceivePolicy(policy, accept))
         refuseWhileWindowOpen(DropumiException.InvalidState("not receiving"))
-        synchronized(lock) {
+        val pairRequests = synchronized(lock) {
             // The core keeps the change, so a window resumes the receiver with it.
             if (scripted) receiving = receiving?.copy(policy = policy, accept = accept, everyoneUntil = null)
+            receiving?.pairRequests ?: false
         }
-        return ReceiverInfo(47321u, null, policy, accept, null)
+        return ReceiverInfo(47321u, null, policy, accept, null, pairRequests)
+    }
+
+    /** As in the core: refused while not receiving (also while a window holds the receiver). */
+    override fun setPairRequests(on: Boolean): ReceiverInfo {
+        fail("setPairRequests")
+        note(Call.SetPairRequests(on))
+        refuseWhileWindowOpen(DropumiException.InvalidState("not receiving"))
+        return synchronized(lock) {
+            val updated = receiving?.copy(pairRequests = on) ?: throw DropumiException.InvalidState("not receiving")
+            receiving = updated
+            updated
+        }
     }
 
     /** True only while the receiver accepts (see [receiverAccepting]), as the core answers. */
@@ -462,6 +483,12 @@ class FakeCoreClient : CoreClient {
         gate("answerCode")
     }
 
+    override fun pairAndAccept(promptId: ULong) {
+        fail("pairAndAccept")
+        note(Call.PairAndAccept(promptId))
+        gate("pairAndAccept")
+    }
+
     override fun pendingPrompts(): List<Prompt> = emptyList()
 
     /** Offers built with [Fixtures.offer] list `file-<n>.bin` of 1 byte each. */
@@ -471,9 +498,14 @@ class FakeCoreClient : CoreClient {
         return (offset until offset + limit).map { OfferedFile("file-$it.bin", 1uL) }
     }
 
-    override fun send(target: SendTarget, items: List<SendItem>, allowUnverified: Boolean): CoreOperation {
+    override fun send(
+        target: SendTarget,
+        items: List<SendItem>,
+        allowUnverified: Boolean,
+        pair: Boolean,
+    ): CoreOperation {
         fail("send")
-        note(Call.Send(target, items, allowUnverified))
+        note(Call.Send(target, items, allowUnverified, pair))
         return started("send", newOperation(Kind.SEND))
     }
 

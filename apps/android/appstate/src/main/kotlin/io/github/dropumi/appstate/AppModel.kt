@@ -22,6 +22,10 @@
 //   model never answers a code or adds trust by itself. Showing the pairing
 //   screen makes this device ready to pair; an attempt that reached a code
 //   never makes it ready again without a tap.
+// - Pair and send (ADR-0015): sends to a device that is not paired ask it to
+//   pair; a pair request is answered only by a tap (Decline, Accept once, or
+//   Pair & accept, the last two armed). `DevicePaired` refreshes the paired
+//   list; a banner says so only outside the pairing screen's own flow.
 
 package io.github.dropumi.appstate
 
@@ -161,6 +165,8 @@ data class AppState(
     val receiverStopping: Boolean = false,
     val visibility: ReceiveVisibility,
     val autoAcceptPaired: Boolean,
+    /** Whether devices that are not paired may ask to pair and send (ADR-0015). */
+    val pairRequests: Boolean,
     val prompts: List<Prompt> = emptyList(),
     /** Prompts whose answer is on its way to the core. */
     val answering: Set<ULong> = emptySet(),
@@ -255,6 +261,7 @@ class AppModel(
         AppState(
             visibility = settings.visibility,
             autoAcceptPaired = settings.autoAcceptPaired,
+            pairRequests = settings.pairRequests,
             appearance = settings.appearance,
             onboarded = settings.onboarded,
             history = historyStore.load(),
@@ -618,6 +625,17 @@ class AppModel(
         applyVisibility()
     }
 
+    /**
+     * Whether devices that are not paired may ask to pair and send. Applied
+     * to a running receiver at once (only that setting changes), and after a
+     * pairing window like [setVisibility].
+     */
+    suspend fun setPairRequests(value: Boolean) {
+        settings.pairRequests = value
+        update { copy(pairRequests = value) }
+        chainReceiver { matchReceiver() }.join()
+    }
+
     /** A pairing window is opening or open, or the receiver it paused is being resumed. */
     private val pairingHold: Boolean
         get() = windowStarts > 0 || windowOperation != null || resumeExpected
@@ -660,8 +678,23 @@ class AppModel(
             return
         }
         val info = s.receiver
-        if (info != null && info.matches(s)) return
+        if (info != null && info.matches(s)) {
+            if (info.pairRequests != s.pairRequests) matchPairRequests(s.pairRequests)
+            return
+        }
         applyVisibilityNow()
+    }
+
+    /** Brings the running receiver's pair-request setting in line with [on]. */
+    private suspend fun matchPairRequests(on: Boolean) {
+        try {
+            val info = work { core.setPairRequests(on) }
+            update { copy(receiver = info) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            show(e, "The setting was not applied")
+        }
     }
 
     /** Whether a running receiver already has the chosen policy kind and accept mode. */
@@ -707,13 +740,14 @@ class AppModel(
         }
         try {
             if (s.receiver != null) {
-                val info = work { core.setReceivePolicy(policy, accept) }
+                var info = work { core.setReceivePolicy(policy, accept) }
+                if (info.pairRequests != s.pairRequests) info = work { core.setPairRequests(s.pairRequests) }
                 update { copy(receiver = info) }
             } else if (!s.receiverStopping) {
                 // Advertised only where the R21 gate is open (ADR-0013 D5);
                 // elsewhere the core never calls advertise, and peers reach
                 // this device only by typing its address (pairing stores no address).
-                val options = ReceiveOptions(policy, accept, null, advertising.gateOpen)
+                val options = ReceiveOptions(policy, accept, null, advertising.gateOpen, s.pairRequests)
                 val info = work { core.startReceiving(options) }
                 update { copy(receiver = info) }
             }
@@ -845,10 +879,13 @@ class AppModel(
     // Sending
 
     /**
-     * Sends the draft. [allowUnverified] lets a receiver that is not paired
-     * take the files after both users compare a code.
+     * Sends the draft. [pair] (pair and send, ADR-0015) asks a receiver that
+     * is not paired to pair: both users compare a code, both devices then
+     * trust each other, and the files follow. [allowUnverified] sends to a
+     * receiver that is not paired without pairing, after both users compare
+     * a code (tests only: CLI receivers in Everyone mode).
      */
-    suspend fun sendDraft(target: SendTarget, targetName: String, allowUnverified: Boolean) {
+    suspend fun sendDraft(target: SendTarget, targetName: String, pair: Boolean, allowUnverified: Boolean = false) {
         val files = _state.value.draft
         if (files.isEmpty()) return
         val staged = mutableListOf<String>()
@@ -860,7 +897,7 @@ class AppModel(
                     is OutgoingFile.Source.Document -> prepare(source.uri, staged)
                 }
             }
-            startOperation({ core.send(target, items, allowUnverified) }) { op ->
+            startOperation({ core.send(target, items, allowUnverified, pair) }) { op ->
                 val record = TransferRecord(
                     id = "out-${op.id}",
                     direction = Direction.OUTGOING,
@@ -893,6 +930,14 @@ class AppModel(
             startTransferService(grants)
         }
     }
+
+    /**
+     * Sends the draft to a nearby device. One whose name hints at a paired
+     * device is sent to as that device (the core pins its key); any other is
+     * asked to pair and receive (ADR-0015).
+     */
+    suspend fun sendDraft(peer: NearbyPeer) =
+        sendDraft(SendTarget.Nearby(peer.instance), peer.name, pair = peer.hintAlias == null)
 
     /** The item for a document: a stream, or a staged copy whose folder is noted in [staged]. */
     private suspend fun prepare(uri: String, staged: MutableList<String>): SendItem {
@@ -948,7 +993,20 @@ class AppModel(
      * is ignored (the UI never sends one; this keeps it so). The prompt stays
      * until the core closes it, and takes no second answer meanwhile.
      */
-    suspend fun answer(prompt: Prompt, yes: Boolean) {
+    suspend fun answer(prompt: Prompt, yes: Boolean) = answer(prompt, yes, pairAndAccept = false)
+
+    /**
+     * Answers a pair request (an offer with `pairRequest`) with Pair &
+     * accept: both screens show the same code, so this device pairs with the
+     * sender and accepts. Like an Accept, it counts only once the prompt is
+     * armed; any other prompt is ignored.
+     */
+    suspend fun pairAndAccept(prompt: Prompt) {
+        if (prompt !is Prompt.Offer || !prompt.pairRequest) return
+        answer(prompt, yes = true, pairAndAccept = true)
+    }
+
+    private suspend fun answer(prompt: Prompt, yes: Boolean, pairAndAccept: Boolean) {
         val id = prompt.promptId
         val s = _state.value
         if (id in s.answering || id in s.answered) return
@@ -966,7 +1024,7 @@ class AppModel(
         if (pairingOperation != null) codeAnswers[pairingOperation] = yes
         try {
             when (prompt) {
-                is Prompt.Offer -> work { core.answerOffer(id, yes) }
+                is Prompt.Offer -> if (pairAndAccept) work { core.pairAndAccept(id) } else work { core.answerOffer(id, yes) }
                 is Prompt.Code -> work { core.answerCode(id, yes) }
             }
             // Waiting for PromptClosed; a prompt closed meanwhile is not marked.
@@ -1493,6 +1551,23 @@ class AppModel(
         }
     }
 
+    /**
+     * A device became paired (by any path). The paired list is refreshed.
+     * The pairing screen's own request and window show their result there;
+     * a pairing made by pair and send (as the receiver, or by one of this
+     * device's sends) gets a banner.
+     */
+    private fun devicePaired(operation: ULong?, peer: PeerInfo) {
+        scope.launch { refreshTrusted() }
+        if (operation != null && _state.value.active.none { it.operation == operation && it.direction == Direction.OUTGOING }) {
+            return
+        }
+        val name = peer.alias ?: peer.claimedName
+        update {
+            copy(banner = Banner(Banner.Style.INFO, "Paired with “$name”", "You can now send files to each other without a code."))
+        }
+    }
+
     private fun pairingFinished(operation: ULong, result: PairingResult) {
         operations.remove(operation)
         val before = _state.value.pairing
@@ -1805,6 +1880,7 @@ class AppModel(
             is NodeEvent.TransferFinished -> transferFinished(event)
             is NodeEvent.PairingWindowOpened -> windowListening(event.operation, event.port)
             is NodeEvent.PairingFinished -> pairingFinished(event.operation, event.result)
+            is NodeEvent.DevicePaired -> devicePaired(event.operation, event.peer)
             is NodeEvent.SessionClosed -> if (event.code == NOT_AUTHORIZED) noticeRefused(event.peer)
             is NodeEvent.Warning -> showWarning(event.message)
             is NodeEvent.EventsDropped -> Unit
@@ -2285,6 +2361,7 @@ class AppModel(
                 is NodeEvent.TransferFinished -> operation
                 is NodeEvent.PairingWindowOpened -> operation
                 is NodeEvent.PairingFinished -> operation
+                is NodeEvent.DevicePaired -> operation
                 else -> null
             }
 

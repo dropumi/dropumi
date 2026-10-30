@@ -11,6 +11,7 @@ package io.github.dropumi.testsupport
 import io.github.dropumi.appstate.SettingsStore
 import io.github.dropumi.core.discovery.AdvertiseState
 import io.github.dropumi.core.discovery.Advertising
+import io.github.dropumi.ffi.CodePurpose
 import io.github.dropumi.ffi.Direction
 import io.github.dropumi.ffi.ErrorCode
 import io.github.dropumi.ffi.NodeEvent
@@ -48,6 +49,15 @@ enum class Scenario {
 
     /** A pairing code. */
     CODE_PAIRING,
+
+    /** A pair request (ADR-0015) from a device that is not paired, under Paired only: no "Accept once" (prompt [PAIR_REQUEST_PROMPT]). */
+    OFFER_PAIR_REQUEST,
+
+    /** As OFFER_PAIR_REQUEST, where the core also allows "Accept once" (Everyone mode). */
+    OFFER_PAIR_REQUEST_ONCE,
+
+    /** The sender's code for a pair and send. */
+    CODE_PAIR_AND_SEND,
 
     /** An offer of 1500 files: the prompt carries 200, the rest are paged from the core. */
     OFFER_1500_FILES,
@@ -158,6 +168,24 @@ enum class Scenario {
                 )
             }
             CODE_PAIRING -> core.emit(NodeEvent.PromptOpened(Fixtures.code()))
+            OFFER_PAIR_REQUEST, OFFER_PAIR_REQUEST_ONCE -> {
+                val files = listOf(OfferedFile("Beach-trip.mov", 18_200_000u), OfferedFile("IMG_2041.heic", 4_100_000u))
+                core.emit(
+                    NodeEvent.OfferReceived("pp", Fixtures.peer(), 2u, 22_300_000u),
+                    NodeEvent.PromptOpened(
+                        Fixtures.offer(
+                            id = PAIR_REQUEST_PROMPT,
+                            transferId = "pp",
+                            pairRequest = true,
+                            canAcceptOnce = this == OFFER_PAIR_REQUEST_ONCE,
+                            files = files,
+                        ),
+                    ),
+                )
+            }
+            CODE_PAIR_AND_SEND -> core.emit(
+                NodeEvent.PromptOpened(Fixtures.code(purpose = CodePurpose.PAIR_AND_SEND, peer = Fixtures.peer(name = "Pixel 8"))),
+            )
             OFFER_1500_FILES -> {
                 val inline = (0 until INLINE_FILES).map { OfferedFile("file-$it.bin", 1u) }
                 core.emit(NodeEvent.PromptOpened(Fixtures.offer(files = inline, fileCount = 1_500u)))
@@ -187,6 +215,9 @@ enum class Scenario {
     companion object {
         /** The code prompt PAIRING_CODES opens. */
         val CODE_PROMPT: ULong = 7u
+
+        /** The pair request OFFER_PAIR_REQUEST and OFFER_PAIR_REQUEST_ONCE open. */
+        val PAIR_REQUEST_PROMPT: ULong = 5u
 
         /** The files an offer prompt carries; the core lists the rest through offerFiles. */
         const val INLINE_FILES = 200
