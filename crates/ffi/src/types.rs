@@ -169,6 +169,9 @@ pub struct ReceiveOptions {
     pub port: Option<u16>,
     /// Whether to advertise on the network (needs a discovery adapter).
     pub advertise: bool,
+    /// Let devices that are not paired ask to pair and send (ADR-0015):
+    /// the user compares a code and may pair and accept in one answer.
+    pub pair_requests: bool,
 }
 
 /// A running receiver.
@@ -184,6 +187,8 @@ pub struct ReceiverInfo {
     pub accept: AcceptMode,
     /// When an Everyone window ends (Unix seconds).
     pub everyone_until: Option<u64>,
+    /// Whether devices that are not paired may ask to pair and send.
+    pub pair_requests: bool,
 }
 
 /// Where to send.
@@ -211,6 +216,11 @@ pub struct SendOptions {
     /// Allow a receiver that is not paired, after both users compare a
     /// code. Without it, only paired receivers are accepted.
     pub allow_unverified: bool,
+    /// Pair and send (ADR-0015): a receiver that is not paired is asked to
+    /// pair; both users compare a code, both devices then trust each other,
+    /// and the files follow. A paired receiver gets a plain send. Takes
+    /// precedence over `allow_unverified`.
+    pub pair: bool,
 }
 
 /// Why a verification code is shown.
@@ -220,6 +230,8 @@ pub enum CodePurpose {
     Pairing,
     /// Sending to a receiver that is not paired.
     UnverifiedReceiver,
+    /// Pairing with a receiver that is not paired, then sending to it.
+    PairAndSend,
 }
 
 /// One offered file (name sanitized for display).
@@ -236,14 +248,23 @@ pub struct OfferedFile {
 pub enum Prompt {
     /// Someone offers files.
     Offer {
-        /// Answer with `answer_offer(id, …)`.
+        /// Answer with `answer_offer(id, …)`, or `pair_and_accept(id)` for
+        /// a pair request.
         id: u64,
         /// Transfer id.
         transfer_id: String,
         /// The sender.
         peer: PeerInfo,
-        /// Code to compare, for senders that are not paired.
+        /// Code to compare, for senders that are not paired and for every
+        /// pair request.
         code: Option<String>,
+        /// The sender asks to pair as well: compare the code, then
+        /// `pair_and_accept` pairs both devices and accepts.
+        pair_request: bool,
+        /// A pair request that `answer_offer(id, true)` may accept once,
+        /// without pairing (Everyone mode, or a paired sender). Otherwise
+        /// `answer_offer(id, true)` declines it.
+        can_accept_once: bool,
         /// The first files (at most 200; see `offer_files`).
         files: Vec<OfferedFile>,
         /// Number of files.
@@ -648,6 +669,15 @@ pub enum NodeEvent {
     PromptOpened {
         /// The question.
         prompt: Prompt,
+    },
+    /// A device is now paired (trusted), after both users confirmed the
+    /// same code: by `pair_with`, a pairing window, or a pair-and-send
+    /// session in either direction.
+    DevicePaired {
+        /// The operation, for outgoing work.
+        operation: Option<u64>,
+        /// The newly paired device.
+        peer: PeerInfo,
     },
     /// A prompt went away; later answers are refused.
     PromptClosed {

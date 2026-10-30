@@ -496,6 +496,23 @@ impl DropumiNode {
         Ok(r.info.clone())
     }
 
+    /// Changes whether devices that are not paired may ask to pair and
+    /// send, for sessions that start from now on.
+    ///
+    /// # Errors
+    /// `InvalidState` when not receiving.
+    pub fn set_pair_requests(&self, on: bool) -> Result<ReceiverInfo, DropumiError> {
+        self.engine.check_open()?;
+        let mut state = lock(&self.engine.state);
+        let ReceiverState::Running(r) = &mut state.receiver else {
+            return Err(DropumiError::state("not receiving"));
+        };
+        r.control.set_pair_requests(on);
+        r.options.pair_requests = on;
+        r.info.pair_requests = on;
+        Ok(r.info.clone())
+    }
+
     /// Cancels one incoming transfer; returns whether it was running.
     #[must_use]
     pub fn cancel_incoming(&self, transfer_id: String) -> bool {
@@ -524,6 +541,19 @@ impl DropumiNode {
         self.engine
             .prompts
             .answer(prompt_id, AnswerKind::Offer, accept)
+    }
+
+    /// Answers a pair request (an offer prompt with `pair_request`): both
+    /// screens show the same code, so pair with the sender and accept.
+    /// Trust is stored only if the sender confirmed the code too.
+    ///
+    /// # Errors
+    /// `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+    /// code prompt or an offer that is not a pair request.
+    pub fn pair_and_accept(&self, prompt_id: u64) -> Result<(), DropumiError> {
+        self.engine
+            .prompts
+            .answer(prompt_id, AnswerKind::PairRequest, true)
     }
 
     /// Answers a code prompt: whether both screens show the same code.
@@ -884,6 +914,10 @@ fn map_event(event: AppEvent, ctx: PumpCtx) -> Option<NodeEvent> {
             },
             result: TransferResult::from(&outcome),
         },
+        AppEvent::Paired { peer } => NodeEvent::DevicePaired {
+            operation,
+            peer: PeerInfo::from(&peer),
+        },
         AppEvent::DiscoveryUnavailable { reason } => NodeEvent::DiscoveryUnavailable { reason },
         AppEvent::Warning { message } => NodeEvent::Warning { message },
         _ => return None,
@@ -1111,6 +1145,7 @@ impl Engine {
             paths,
             expect,
             allow_unverified: options.allow_unverified,
+            pair: options.pair,
             throttle_bps: None,
             discover_timeout: Duration::ZERO,
             allow_loopback: true,
@@ -1496,7 +1531,9 @@ impl Engine {
             policy: p,
             accept: a,
             everyone_until,
+            pair_requests: options.pair_requests,
         };
+        let pair_requests = options.pair_requests;
         {
             let mut state = lock(&self.state);
             state.receiver = ReceiverState::Running(Running {
@@ -1525,6 +1562,7 @@ impl Engine {
                     ReceiveConfig {
                         policy,
                         once: false,
+                        pair_requests,
                     },
                     cancel,
                 )

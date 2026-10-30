@@ -32,6 +32,7 @@ fn advertised_receiver(n: &TestNode, policy: ReceivePolicy) -> (u16, String) {
             accept: AcceptMode::AutoTrusted,
             port: Some(0),
             advertise: true,
+            pair_requests: false,
         })
         .unwrap();
     (info.port, info.instance.expect("advertising"))
@@ -80,7 +81,10 @@ fn send_file(a: &TestNode, instance: &str, allow_unverified: bool) {
             vec![SendItem::Path {
                 path: file.to_string_lossy().into_owned(),
             }],
-            SendOptions { allow_unverified },
+            SendOptions {
+                allow_unverified,
+                pair: false,
+            },
         )
         .unwrap();
 }
@@ -166,6 +170,7 @@ fn copied_fp_hint_does_not_redirect_send() {
             accept: AcceptMode::AutoTrusted,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port;
@@ -260,7 +265,8 @@ fn discovery_unavailable_without_adapter() {
                 path: "/tmp/x".into()
             }],
             SendOptions {
-                allow_unverified: false
+                allow_unverified: false,
+                pair: false,
             },
         ),
         Err(dropumi_ffi::DropumiError::NotFound { .. })

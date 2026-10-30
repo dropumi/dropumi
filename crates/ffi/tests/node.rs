@@ -33,6 +33,7 @@ fn receive(n: &TestNode, policy: ReceivePolicy, accept: AcceptMode) -> u16 {
             accept,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port
@@ -54,6 +55,7 @@ fn path_item(p: &std::path::Path) -> SendItem {
 fn verified() -> SendOptions {
     SendOptions {
         allow_unverified: false,
+        pair: false,
     }
 }
 
@@ -131,6 +133,7 @@ fn everyone_offer_prompt_shows_code_and_creates_no_trust() {
             vec![path_item(&file)],
             SendOptions {
                 allow_unverified: true,
+                pair: false,
             },
         )
         .unwrap();
@@ -175,6 +178,122 @@ fn everyone_offer_prompt_shows_code_and_creates_no_trust() {
     assert!(b.node.trusted_devices().unwrap().is_empty());
 }
 
+fn receive_with_pair_requests(n: &TestNode) -> u16 {
+    n.node
+        .start_receiving(ReceiveOptions {
+            policy: ReceivePolicy::TrustedOnly,
+            accept: AcceptMode::AutoTrusted,
+            port: Some(0),
+            advertise: false,
+            pair_requests: true,
+        })
+        .unwrap()
+        .port
+}
+
+/// Pair and send (ADR-0015): one code prompt on the sender, one offer
+/// prompt with the same code on the receiver, `pair_and_accept`, then both
+/// devices trust each other and report `DevicePaired`.
+#[test]
+fn pair_and_send_pairs_both_nodes_and_delivers() {
+    let (mut a, mut b) = (node(), node());
+    let port = receive_with_pair_requests(&b);
+    let data = pattern(200_000, 5);
+    let file = write_file(&a.inbox, "first.bin", &data);
+    a.node
+        .send(
+            to(port),
+            vec![path_item(&file)],
+            SendOptions {
+                allow_unverified: false,
+                pair: true,
+            },
+        )
+        .unwrap();
+    let Prompt::Code {
+        id,
+        code: sender_code,
+        purpose,
+        ..
+    } = a.events.prompt()
+    else {
+        panic!("expected a code prompt");
+    };
+    assert_eq!(purpose, CodePurpose::PairAndSend);
+    a.node.answer_sas(id, true).unwrap();
+    let Prompt::Offer {
+        id,
+        code: Some(receiver_code),
+        pair_request,
+        can_accept_once,
+        ..
+    } = b.events.prompt()
+    else {
+        panic!("expected a pair request with a code");
+    };
+    assert!(pair_request);
+    assert!(!can_accept_once, "Paired only: no accept once");
+    assert_eq!(receiver_code, sender_code);
+    b.node.pair_and_accept(id).unwrap();
+
+    assert_eq!(
+        finished(&mut a, Direction::Outgoing).status,
+        TransferStatus::Completed
+    );
+    assert_eq!(
+        finished(&mut b, Direction::Incoming).status,
+        TransferStatus::Completed
+    );
+    assert_eq!(sha256_file(&b.inbox.join("first.bin")), sha256(&data));
+    // Both reported the pairing before the transfer finished.
+    for n in [&mut a, &mut b] {
+        let paired = n
+            .events
+            .drain()
+            .iter()
+            .any(|e| matches!(e, NodeEvent::DevicePaired { peer, .. } if peer.trusted));
+        assert!(paired, "DevicePaired");
+    }
+    let (ida, idb) = (a.node.identity().unwrap(), b.node.identity().unwrap());
+    assert_eq!(
+        a.node.trusted_devices().unwrap()[0].fingerprint,
+        idb.fingerprint
+    );
+    assert_eq!(
+        b.node.trusted_devices().unwrap()[0].fingerprint,
+        ida.fingerprint
+    );
+}
+
+/// `pair_and_accept` answers pair requests only; an ordinary offer keeps
+/// waiting for `answer_offer`.
+#[test]
+fn pair_and_accept_refuses_an_offer_that_is_not_a_pair_request() {
+    let (mut a, mut b) = (node(), node());
+    pair_manually(&a, &b);
+    let port = receive(&b, ReceivePolicy::TrustedOnly, AcceptMode::Prompt);
+    let file = write_file(&a.inbox, "x.txt", b"x");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let Prompt::Offer {
+        id, pair_request, ..
+    } = b.events.prompt()
+    else {
+        panic!("expected an offer");
+    };
+    assert!(!pair_request);
+    assert!(matches!(
+        b.node.pair_and_accept(id),
+        Err(DropumiError::PromptKindMismatch)
+    ));
+    b.node.answer_offer(id, true).unwrap();
+    assert_eq!(
+        finished(&mut a, Direction::Outgoing).status,
+        TransferStatus::Completed
+    );
+}
+
 #[test]
 fn unverified_sender_refused_in_trusted_only() {
     let (mut a, mut b) = (node(), node());
@@ -186,6 +305,7 @@ fn unverified_sender_refused_in_trusted_only() {
             vec![path_item(&file)],
             SendOptions {
                 allow_unverified: true,
+                pair: false,
             },
         )
         .unwrap();
@@ -741,6 +861,7 @@ fn shutdown_idempotent_and_calls_after_fail() {
             accept: AcceptMode::Prompt,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         }),
         Err(DropumiError::ShutDown)
     ));
@@ -863,6 +984,7 @@ fn listener_may_reenter_node() {
             accept: AcceptMode::Prompt,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port;

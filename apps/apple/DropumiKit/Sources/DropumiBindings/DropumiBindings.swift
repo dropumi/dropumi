@@ -855,6 +855,17 @@ public protocol DropumiNodeProtocol: AnyObject, Sendable {
     func openPairingWindow(minutes: UInt32) throws  -> OperationHandle
     
     /**
+     * Answers a pair request (an offer prompt with `pair_request`): both
+     * screens show the same code, so pair with the sender and accept.
+     * Trust is stored only if the sender confirmed the code too.
+     *
+     * # Errors
+     * `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+     * code prompt or an offer that is not a pair request.
+     */
+    func pairAndAccept(promptId: UInt64) throws 
+    
+    /**
      * Pairs with a device: both users compare a code.
      *
      * # Errors
@@ -919,6 +930,15 @@ public protocol DropumiNodeProtocol: AnyObject, Sendable {
      * `Config` error whose detail says the change was saved.
      */
     func setDeviceName(name: String) throws  -> IdentityInfo
+    
+    /**
+     * Changes whether devices that are not paired may ask to pair and
+     * send, for sessions that start from now on.
+     *
+     * # Errors
+     * `InvalidState` when not receiving.
+     */
+    func setPairRequests(on: Bool) throws  -> ReceiverInfo
     
     /**
      * Changes who may send, for sessions that start from now on.
@@ -1210,6 +1230,24 @@ open func openPairingWindow(minutes: UInt32)throws  -> OperationHandle  {
 }
     
     /**
+     * Answers a pair request (an offer prompt with `pair_request`): both
+     * screens show the same code, so pair with the sender and accept.
+     * Trust is stored only if the sender confirmed the code too.
+     *
+     * # Errors
+     * `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+     * code prompt or an offer that is not a pair request.
+     */
+open func pairAndAccept(promptId: UInt64)throws   {try rustCallWithError(FfiConverterTypeDropumiError_lift) {
+        uniffiCallStatus in
+    uniffi_dropumi_ffi_fn_method_dropuminode_pair_and_accept(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(promptId),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Pairs with a device: both users compare a code.
      *
      * # Errors
@@ -1320,6 +1358,23 @@ open func setDeviceName(name: String)throws  -> IdentityInfo  {
     uniffi_dropumi_ffi_fn_method_dropuminode_set_device_name(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(name),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Changes whether devices that are not paired may ask to pair and
+     * send, for sessions that start from now on.
+     *
+     * # Errors
+     * `InvalidState` when not receiving.
+     */
+open func setPairRequests(on: Bool)throws  -> ReceiverInfo  {
+    return try  FfiConverterTypeReceiverInfo_lift(try rustCallWithError(FfiConverterTypeDropumiError_lift) {
+        uniffiCallStatus in
+    uniffi_dropumi_ffi_fn_method_dropuminode_set_pair_requests(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(on),uniffiCallStatus
     )
 })
 }
@@ -3639,6 +3694,11 @@ public struct ReceiveOptions: Equatable, Hashable {
      * Whether to advertise on the network (needs a discovery adapter).
      */
     public var advertise: Bool
+    /**
+     * Let devices that are not paired ask to pair and send (ADR-0015):
+     * the user compares a code and may pair and accept in one answer.
+     */
+    public var pairRequests: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3654,11 +3714,16 @@ public struct ReceiveOptions: Equatable, Hashable {
          */port: UInt16?, 
         /**
          * Whether to advertise on the network (needs a discovery adapter).
-         */advertise: Bool) {
+         */advertise: Bool, 
+        /**
+         * Let devices that are not paired ask to pair and send (ADR-0015):
+         * the user compares a code and may pair and accept in one answer.
+         */pairRequests: Bool) {
         self.policy = policy
         self.accept = accept
         self.port = port
         self.advertise = advertise
+        self.pairRequests = pairRequests
     }
 
     
@@ -3680,7 +3745,8 @@ public struct FfiConverterTypeReceiveOptions: FfiConverterRustBuffer {
                 policy: FfiConverterTypeReceivePolicy.read(from: &buf), 
                 accept: FfiConverterTypeAcceptMode.read(from: &buf), 
                 port: FfiConverterOptionUInt16.read(from: &buf), 
-                advertise: FfiConverterBool.read(from: &buf)
+                advertise: FfiConverterBool.read(from: &buf), 
+                pairRequests: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3689,6 +3755,7 @@ public struct FfiConverterTypeReceiveOptions: FfiConverterRustBuffer {
         FfiConverterTypeAcceptMode.write(value.accept, into: &buf)
         FfiConverterOptionUInt16.write(value.port, into: &buf)
         FfiConverterBool.write(value.advertise, into: &buf)
+        FfiConverterBool.write(value.pairRequests, into: &buf)
     }
 }
 
@@ -3732,6 +3799,10 @@ public struct ReceiverInfo: Equatable, Hashable {
      * When an Everyone window ends (Unix seconds).
      */
     public var everyoneUntil: UInt64?
+    /**
+     * Whether devices that are not paired may ask to pair and send.
+     */
+    public var pairRequests: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3750,12 +3821,16 @@ public struct ReceiverInfo: Equatable, Hashable {
          */accept: AcceptMode, 
         /**
          * When an Everyone window ends (Unix seconds).
-         */everyoneUntil: UInt64?) {
+         */everyoneUntil: UInt64?, 
+        /**
+         * Whether devices that are not paired may ask to pair and send.
+         */pairRequests: Bool) {
         self.port = port
         self.instance = instance
         self.policy = policy
         self.accept = accept
         self.everyoneUntil = everyoneUntil
+        self.pairRequests = pairRequests
     }
 
     
@@ -3778,7 +3853,8 @@ public struct FfiConverterTypeReceiverInfo: FfiConverterRustBuffer {
                 instance: FfiConverterOptionString.read(from: &buf), 
                 policy: FfiConverterTypeReceivePolicy.read(from: &buf), 
                 accept: FfiConverterTypeAcceptMode.read(from: &buf), 
-                everyoneUntil: FfiConverterOptionUInt64.read(from: &buf)
+                everyoneUntil: FfiConverterOptionUInt64.read(from: &buf), 
+                pairRequests: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3788,6 +3864,7 @@ public struct FfiConverterTypeReceiverInfo: FfiConverterRustBuffer {
         FfiConverterTypeReceivePolicy.write(value.policy, into: &buf)
         FfiConverterTypeAcceptMode.write(value.accept, into: &buf)
         FfiConverterOptionUInt64.write(value.everyoneUntil, into: &buf)
+        FfiConverterBool.write(value.pairRequests, into: &buf)
     }
 }
 
@@ -3816,6 +3893,13 @@ public struct SendOptions: Equatable, Hashable {
      * code. Without it, only paired receivers are accepted.
      */
     public var allowUnverified: Bool
+    /**
+     * Pair and send (ADR-0015): a receiver that is not paired is asked to
+     * pair; both users compare a code, both devices then trust each other,
+     * and the files follow. A paired receiver gets a plain send. Takes
+     * precedence over `allow_unverified`.
+     */
+    public var pair: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3823,8 +3907,15 @@ public struct SendOptions: Equatable, Hashable {
         /**
          * Allow a receiver that is not paired, after both users compare a
          * code. Without it, only paired receivers are accepted.
-         */allowUnverified: Bool) {
+         */allowUnverified: Bool, 
+        /**
+         * Pair and send (ADR-0015): a receiver that is not paired is asked to
+         * pair; both users compare a code, both devices then trust each other,
+         * and the files follow. A paired receiver gets a plain send. Takes
+         * precedence over `allow_unverified`.
+         */pair: Bool) {
         self.allowUnverified = allowUnverified
+        self.pair = pair
     }
 
     
@@ -3843,12 +3934,14 @@ public struct FfiConverterTypeSendOptions: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SendOptions {
         return
             try SendOptions(
-                allowUnverified: FfiConverterBool.read(from: &buf)
+                allowUnverified: FfiConverterBool.read(from: &buf), 
+                pair: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: SendOptions, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.allowUnverified, into: &buf)
+        FfiConverterBool.write(value.pair, into: &buf)
     }
 }
 
@@ -4647,6 +4740,10 @@ public enum CodePurpose: Equatable, Hashable {
      * Sending to a receiver that is not paired.
      */
     case unverifiedReceiver
+    /**
+     * Pairing with a receiver that is not paired, then sending to it.
+     */
+    case pairAndSend
 
 
 
@@ -4672,6 +4769,8 @@ public struct FfiConverterTypeCodePurpose: FfiConverterRustBuffer {
         
         case 2: return .unverifiedReceiver
         
+        case 3: return .pairAndSend
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -4686,6 +4785,10 @@ public struct FfiConverterTypeCodePurpose: FfiConverterRustBuffer {
         
         case .unverifiedReceiver:
             writeInt(&buf, Int32(2))
+        
+        
+        case .pairAndSend:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -5138,6 +5241,10 @@ public enum ErrorCode: Equatable, Hashable {
      */
     case sasRejected
     /**
+     * The receiver does not take pair-and-send requests (an older version).
+     */
+    case pairRequestUnsupported
+    /**
      * The peer broke the protocol.
      */
     case protocolViolation
@@ -5216,27 +5323,29 @@ public struct FfiConverterTypeErrorCode: FfiConverterRustBuffer {
         
         case 7: return .sasRejected
         
-        case 8: return .protocolViolation
+        case 8: return .pairRequestUnsupported
         
-        case 9: return .limitExceeded
+        case 9: return .protocolViolation
         
-        case 10: return .integrity
+        case 10: return .limitExceeded
         
-        case 11: return .insufficientSpace
+        case 11: return .integrity
         
-        case 12: return .storage
+        case 12: return .insufficientSpace
         
-        case 13: return .sourceChanged
+        case 13: return .storage
         
-        case 14: return .connectionLost
+        case 14: return .sourceChanged
         
-        case 15: return .timeout
+        case 15: return .connectionLost
         
-        case 16: return .busy
+        case 16: return .timeout
         
-        case 17: return .remoteError
+        case 17: return .busy
         
-        case 18: return .`internal`
+        case 18: return .remoteError
+        
+        case 19: return .`internal`
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -5274,48 +5383,52 @@ public struct FfiConverterTypeErrorCode: FfiConverterRustBuffer {
             writeInt(&buf, Int32(7))
         
         
-        case .protocolViolation:
+        case .pairRequestUnsupported:
             writeInt(&buf, Int32(8))
         
         
-        case .limitExceeded:
+        case .protocolViolation:
             writeInt(&buf, Int32(9))
         
         
-        case .integrity:
+        case .limitExceeded:
             writeInt(&buf, Int32(10))
         
         
-        case .insufficientSpace:
+        case .integrity:
             writeInt(&buf, Int32(11))
         
         
-        case .storage:
+        case .insufficientSpace:
             writeInt(&buf, Int32(12))
         
         
-        case .sourceChanged:
+        case .storage:
             writeInt(&buf, Int32(13))
         
         
-        case .connectionLost:
+        case .sourceChanged:
             writeInt(&buf, Int32(14))
         
         
-        case .timeout:
+        case .connectionLost:
             writeInt(&buf, Int32(15))
         
         
-        case .busy:
+        case .timeout:
             writeInt(&buf, Int32(16))
         
         
-        case .remoteError:
+        case .busy:
             writeInt(&buf, Int32(17))
         
         
-        case .`internal`:
+        case .remoteError:
             writeInt(&buf, Int32(18))
+        
+        
+        case .`internal`:
+            writeInt(&buf, Int32(19))
         
         }
     }
@@ -5566,6 +5679,19 @@ public enum NodeEvent: Equatable, Hashable {
          */prompt: Prompt
     )
     /**
+     * A device is now paired (trusted), after both users confirmed the
+     * same code: by `pair_with`, a pairing window, or a pair-and-send
+     * session in either direction.
+     */
+    case devicePaired(
+        /**
+         * The operation, for outgoing work.
+         */operation: UInt64?, 
+        /**
+         * The newly paired device.
+         */peer: PeerInfo
+    )
+    /**
      * A prompt went away; later answers are refused.
      */
     case promptClosed(
@@ -5773,43 +5899,46 @@ public struct FfiConverterTypeNodeEvent: FfiConverterRustBuffer {
         case 11: return .promptOpened(prompt: try FfiConverterTypePrompt.read(from: &buf)
         )
         
-        case 12: return .promptClosed(id: try FfiConverterUInt64.read(from: &buf), reason: try FfiConverterTypePromptCloseReason.read(from: &buf)
+        case 12: return .devicePaired(operation: try FfiConverterOptionUInt64.read(from: &buf), peer: try FfiConverterTypePeerInfo.read(from: &buf)
         )
         
-        case 13: return .transferAccepted(operation: try FfiConverterOptionUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf)
+        case 13: return .promptClosed(id: try FfiConverterUInt64.read(from: &buf), reason: try FfiConverterTypePromptCloseReason.read(from: &buf)
         )
         
-        case 14: return .transferProgress(operation: try FfiConverterOptionUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), progress: try FfiConverterTypeProgress.read(from: &buf)
+        case 14: return .transferAccepted(operation: try FfiConverterOptionUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf)
         )
         
-        case 15: return .fileSent(operation: try FfiConverterUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), status: try FfiConverterTypeFileStatus.read(from: &buf)
+        case 15: return .transferProgress(operation: try FfiConverterOptionUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), progress: try FfiConverterTypeProgress.read(from: &buf)
         )
         
-        case 16: return .fileSaved(transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), savedAs: try FfiConverterString.read(from: &buf), size: try FfiConverterUInt64.read(from: &buf), blake3: try FfiConverterString.read(from: &buf)
+        case 16: return .fileSent(operation: try FfiConverterUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), status: try FfiConverterTypeFileStatus.read(from: &buf)
         )
         
-        case 17: return .fileFailed(transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), status: try FfiConverterTypeFileStatus.read(from: &buf)
+        case 17: return .fileSaved(transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), savedAs: try FfiConverterString.read(from: &buf), size: try FfiConverterUInt64.read(from: &buf), blake3: try FfiConverterString.read(from: &buf)
         )
         
-        case 18: return .transferFinished(operation: try FfiConverterOptionUInt64.read(from: &buf), direction: try FfiConverterTypeDirection.read(from: &buf), result: try FfiConverterTypeTransferResult.read(from: &buf)
+        case 18: return .fileFailed(transferId: try FfiConverterString.read(from: &buf), index: try FfiConverterUInt32.read(from: &buf), status: try FfiConverterTypeFileStatus.read(from: &buf)
         )
         
-        case 19: return .pairingWindowOpened(operation: try FfiConverterUInt64.read(from: &buf), port: try FfiConverterUInt16.read(from: &buf)
+        case 19: return .transferFinished(operation: try FfiConverterOptionUInt64.read(from: &buf), direction: try FfiConverterTypeDirection.read(from: &buf), result: try FfiConverterTypeTransferResult.read(from: &buf)
         )
         
-        case 20: return .pairingFinished(operation: try FfiConverterUInt64.read(from: &buf), result: try FfiConverterTypePairingResult.read(from: &buf)
+        case 20: return .pairingWindowOpened(operation: try FfiConverterUInt64.read(from: &buf), port: try FfiConverterUInt16.read(from: &buf)
         )
         
-        case 21: return .sessionClosed(peer: try FfiConverterOptionTypePeerInfo.read(from: &buf), code: try FfiConverterString.read(from: &buf)
+        case 21: return .pairingFinished(operation: try FfiConverterUInt64.read(from: &buf), result: try FfiConverterTypePairingResult.read(from: &buf)
         )
         
-        case 22: return .warning(message: try FfiConverterString.read(from: &buf)
+        case 22: return .sessionClosed(peer: try FfiConverterOptionTypePeerInfo.read(from: &buf), code: try FfiConverterString.read(from: &buf)
         )
         
-        case 23: return .eventsDropped(count: try FfiConverterUInt64.read(from: &buf)
+        case 23: return .warning(message: try FfiConverterString.read(from: &buf)
         )
         
-        case 24: return .resyncRequired
+        case 24: return .eventsDropped(count: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 25: return .resyncRequired
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -5886,27 +6015,33 @@ public struct FfiConverterTypeNodeEvent: FfiConverterRustBuffer {
             FfiConverterTypePrompt.write(prompt, into: &buf)
             
         
-        case let .promptClosed(id,reason):
+        case let .devicePaired(operation,peer):
             writeInt(&buf, Int32(12))
+            FfiConverterOptionUInt64.write(operation, into: &buf)
+            FfiConverterTypePeerInfo.write(peer, into: &buf)
+            
+        
+        case let .promptClosed(id,reason):
+            writeInt(&buf, Int32(13))
             FfiConverterUInt64.write(id, into: &buf)
             FfiConverterTypePromptCloseReason.write(reason, into: &buf)
             
         
         case let .transferAccepted(operation,transferId):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterOptionUInt64.write(operation, into: &buf)
             FfiConverterString.write(transferId, into: &buf)
             
         
         case let .transferProgress(operation,transferId,progress):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterOptionUInt64.write(operation, into: &buf)
             FfiConverterString.write(transferId, into: &buf)
             FfiConverterTypeProgress.write(progress, into: &buf)
             
         
         case let .fileSent(operation,transferId,index,status):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterUInt64.write(operation, into: &buf)
             FfiConverterString.write(transferId, into: &buf)
             FfiConverterUInt32.write(index, into: &buf)
@@ -5914,7 +6049,7 @@ public struct FfiConverterTypeNodeEvent: FfiConverterRustBuffer {
             
         
         case let .fileSaved(transferId,index,savedAs,size,blake3):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterString.write(transferId, into: &buf)
             FfiConverterUInt32.write(index, into: &buf)
             FfiConverterString.write(savedAs, into: &buf)
@@ -5923,49 +6058,49 @@ public struct FfiConverterTypeNodeEvent: FfiConverterRustBuffer {
             
         
         case let .fileFailed(transferId,index,status):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
             FfiConverterString.write(transferId, into: &buf)
             FfiConverterUInt32.write(index, into: &buf)
             FfiConverterTypeFileStatus.write(status, into: &buf)
             
         
         case let .transferFinished(operation,direction,result):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterOptionUInt64.write(operation, into: &buf)
             FfiConverterTypeDirection.write(direction, into: &buf)
             FfiConverterTypeTransferResult.write(result, into: &buf)
             
         
         case let .pairingWindowOpened(operation,port):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterUInt64.write(operation, into: &buf)
             FfiConverterUInt16.write(port, into: &buf)
             
         
         case let .pairingFinished(operation,result):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
             FfiConverterUInt64.write(operation, into: &buf)
             FfiConverterTypePairingResult.write(result, into: &buf)
             
         
         case let .sessionClosed(peer,code):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(22))
             FfiConverterOptionTypePeerInfo.write(peer, into: &buf)
             FfiConverterString.write(code, into: &buf)
             
         
         case let .warning(message):
-            writeInt(&buf, Int32(22))
+            writeInt(&buf, Int32(23))
             FfiConverterString.write(message, into: &buf)
             
         
         case let .eventsDropped(count):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(24))
             FfiConverterUInt64.write(count, into: &buf)
             
         
         case .resyncRequired:
-            writeInt(&buf, Int32(24))
+            writeInt(&buf, Int32(25))
         
         }
     }
@@ -6268,7 +6403,8 @@ public enum Prompt: Equatable, Hashable {
      */
     case offer(
         /**
-         * Answer with `answer_offer(id, …)`.
+         * Answer with `answer_offer(id, …)`, or `pair_and_accept(id)` for
+         * a pair request.
          */id: UInt64, 
         /**
          * Transfer id.
@@ -6277,8 +6413,18 @@ public enum Prompt: Equatable, Hashable {
          * The sender.
          */peer: PeerInfo, 
         /**
-         * Code to compare, for senders that are not paired.
+         * Code to compare, for senders that are not paired and for every
+         * pair request.
          */code: String?, 
+        /**
+         * The sender asks to pair as well: compare the code, then
+         * `pair_and_accept` pairs both devices and accepts.
+         */pairRequest: Bool, 
+        /**
+         * A pair request that `answer_offer(id, true)` may accept once,
+         * without pairing (Everyone mode, or a paired sender). Otherwise
+         * `answer_offer(id, true)` declines it.
+         */canAcceptOnce: Bool, 
         /**
          * The first files (at most 200; see `offer_files`).
          */files: [OfferedFile], 
@@ -6336,7 +6482,7 @@ public struct FfiConverterTypePrompt: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .offer(id: try FfiConverterUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), peer: try FfiConverterTypePeerInfo.read(from: &buf), code: try FfiConverterOptionString.read(from: &buf), files: try FfiConverterSequenceTypeOfferedFile.read(from: &buf), fileCount: try FfiConverterUInt32.read(from: &buf), totalBytes: try FfiConverterUInt64.read(from: &buf), expiresAtMs: try FfiConverterUInt64.read(from: &buf)
+        case 1: return .offer(id: try FfiConverterUInt64.read(from: &buf), transferId: try FfiConverterString.read(from: &buf), peer: try FfiConverterTypePeerInfo.read(from: &buf), code: try FfiConverterOptionString.read(from: &buf), pairRequest: try FfiConverterBool.read(from: &buf), canAcceptOnce: try FfiConverterBool.read(from: &buf), files: try FfiConverterSequenceTypeOfferedFile.read(from: &buf), fileCount: try FfiConverterUInt32.read(from: &buf), totalBytes: try FfiConverterUInt64.read(from: &buf), expiresAtMs: try FfiConverterUInt64.read(from: &buf)
         )
         
         case 2: return .code(id: try FfiConverterUInt64.read(from: &buf), operation: try FfiConverterOptionUInt64.read(from: &buf), peer: try FfiConverterTypePeerInfo.read(from: &buf), code: try FfiConverterString.read(from: &buf), purpose: try FfiConverterTypeCodePurpose.read(from: &buf), expiresAtMs: try FfiConverterUInt64.read(from: &buf)
@@ -6350,12 +6496,14 @@ public struct FfiConverterTypePrompt: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .offer(id,transferId,peer,code,files,fileCount,totalBytes,expiresAtMs):
+        case let .offer(id,transferId,peer,code,pairRequest,canAcceptOnce,files,fileCount,totalBytes,expiresAtMs):
             writeInt(&buf, Int32(1))
             FfiConverterUInt64.write(id, into: &buf)
             FfiConverterString.write(transferId, into: &buf)
             FfiConverterTypePeerInfo.write(peer, into: &buf)
             FfiConverterOptionString.write(code, into: &buf)
+            FfiConverterBool.write(pairRequest, into: &buf)
+            FfiConverterBool.write(canAcceptOnce, into: &buf)
             FfiConverterSequenceTypeOfferedFile.write(files, into: &buf)
             FfiConverterUInt32.write(fileCount, into: &buf)
             FfiConverterUInt64.write(totalBytes, into: &buf)
@@ -7677,6 +7825,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_dropumi_ffi_checksum_method_dropuminode_open_pairing_window() != 4691) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_dropumi_ffi_checksum_method_dropuminode_pair_and_accept() != 19493) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_dropumi_ffi_checksum_method_dropuminode_pair_with() != 45887) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7693,6 +7844,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dropumi_ffi_checksum_method_dropuminode_set_device_name() != 61093) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_dropumi_ffi_checksum_method_dropuminode_set_pair_requests() != 33918) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_dropumi_ffi_checksum_method_dropuminode_set_receive_policy() != 206) {

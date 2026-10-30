@@ -839,6 +839,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_open_pairing_window(
     ): Int
+    external fun uniffi_dropumi_ffi_checksum_method_dropuminode_pair_and_accept(
+    ): Int
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_pair_with(
     ): Int
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_pending_prompts(
@@ -850,6 +852,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_send(
     ): Int
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_set_device_name(
+    ): Int
+    external fun uniffi_dropumi_ffi_checksum_method_dropuminode_set_pair_requests(
     ): Int
     external fun uniffi_dropumi_ffi_checksum_method_dropuminode_set_receive_policy(
     ): Int
@@ -973,6 +977,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_open_pairing_window(`ptr`: Long,`minutes`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_dropumi_ffi_fn_method_dropuminode_pair_and_accept(`ptr`: Long,`promptId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_pair_with(`ptr`: Long,`target`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_pending_prompts(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -984,6 +990,8 @@ internal object UniffiLib {
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_send(`ptr`: Long,`target`: RustBuffer.ByValue,`items`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_set_device_name(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_dropumi_ffi_fn_method_dropuminode_set_pair_requests(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_dropumi_ffi_fn_method_dropuminode_set_receive_policy(`ptr`: Long,`policy`: RustBuffer.ByValue,`accept`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1215,6 +1223,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_open_pairing_window() and 0xFFFF) != 4691) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_pair_and_accept() and 0xFFFF) != 19493) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_pair_with() and 0xFFFF) != 45887) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1231,6 +1242,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_set_device_name() and 0xFFFF) != 61093) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_set_pair_requests() and 0xFFFF) != 33918) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_dropumi_ffi_checksum_method_dropuminode_set_receive_policy() and 0xFFFF) != 206) {
@@ -2129,6 +2143,17 @@ public interface DropumiNodeInterface {
     fun `openPairingWindow`(`minutes`: kotlin.UInt): OperationHandle
     
     /**
+     * Answers a pair request (an offer prompt with `pair_request`): both
+     * screens show the same code, so pair with the sender and accept.
+     * Trust is stored only if the sender confirmed the code too.
+     *
+     * # Errors
+     * `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+     * code prompt or an offer that is not a pair request.
+     */
+    fun `pairAndAccept`(`promptId`: kotlin.ULong)
+    
+    /**
      * Pairs with a device: both users compare a code.
      *
      * # Errors
@@ -2193,6 +2218,15 @@ public interface DropumiNodeInterface {
      * `Config` error whose detail says the change was saved.
      */
     fun `setDeviceName`(`name`: kotlin.String): IdentityInfo
+    
+    /**
+     * Changes whether devices that are not paired may ask to pair and
+     * send, for sessions that start from now on.
+     *
+     * # Errors
+     * `InvalidState` when not receiving.
+     */
+    fun `setPairRequests`(`on`: kotlin.Boolean): ReceiverInfo
     
     /**
      * Changes who may send, for sessions that start from now on.
@@ -2572,6 +2606,29 @@ open class DropumiNode: Disposable, AutoCloseable, DropumiNodeInterface
 
     
     /**
+     * Answers a pair request (an offer prompt with `pair_request`): both
+     * screens show the same code, so pair with the sender and accept.
+     * Trust is stored only if the sender confirmed the code too.
+     *
+     * # Errors
+     * `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+     * code prompt or an offer that is not a pair request.
+     */
+    @Throws(DropumiException::class)override fun `pairAndAccept`(`promptId`: kotlin.ULong)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(DropumiException) { _status ->
+    UniffiLib.uniffi_dropumi_ffi_fn_method_dropuminode_pair_and_accept(
+        it,
+        
+        FfiConverterULong.lower(`promptId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Pairs with a device: both users compare a code.
      *
      * # Errors
@@ -2708,6 +2765,28 @@ open class DropumiNode: Disposable, AutoCloseable, DropumiNodeInterface
         it,
         
         FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Changes whether devices that are not paired may ask to pair and
+     * send, for sessions that start from now on.
+     *
+     * # Errors
+     * `InvalidState` when not receiving.
+     */
+    @Throws(DropumiException::class)override fun `setPairRequests`(`on`: kotlin.Boolean): ReceiverInfo {
+            return FfiConverterTypeReceiverInfo.lift(
+    callWithHandle {
+    uniffiRustCallWithError(DropumiException) { _status ->
+    UniffiLib.uniffi_dropumi_ffi_fn_method_dropuminode_set_pair_requests(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
 }
     }
     )
@@ -5457,6 +5536,12 @@ data class ReceiveOptions (
      * Whether to advertise on the network (needs a discovery adapter).
      */
     var `advertise`: kotlin.Boolean
+    , 
+    /**
+     * Let devices that are not paired ask to pair and send (ADR-0015):
+     * the user compares a code and may pair and accept in one answer.
+     */
+    var `pairRequests`: kotlin.Boolean
     
 ){
     
@@ -5477,6 +5562,7 @@ public object FfiConverterTypeReceiveOptions: FfiConverterRustBuffer<ReceiveOpti
             FfiConverterTypeAcceptMode.read(buf),
             FfiConverterOptionalUShort.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5484,7 +5570,8 @@ public object FfiConverterTypeReceiveOptions: FfiConverterRustBuffer<ReceiveOpti
             FfiConverterTypeReceivePolicy.allocationSize(value.`policy`) +
             FfiConverterTypeAcceptMode.allocationSize(value.`accept`) +
             FfiConverterOptionalUShort.allocationSize(value.`port`) +
-            FfiConverterBoolean.allocationSize(value.`advertise`)
+            FfiConverterBoolean.allocationSize(value.`advertise`) +
+            FfiConverterBoolean.allocationSize(value.`pairRequests`)
     )
 
     override fun write(value: ReceiveOptions, buf: ByteBuffer) {
@@ -5492,6 +5579,7 @@ public object FfiConverterTypeReceiveOptions: FfiConverterRustBuffer<ReceiveOpti
             FfiConverterTypeAcceptMode.write(value.`accept`, buf)
             FfiConverterOptionalUShort.write(value.`port`, buf)
             FfiConverterBoolean.write(value.`advertise`, buf)
+            FfiConverterBoolean.write(value.`pairRequests`, buf)
     }
 }
 
@@ -5525,6 +5613,11 @@ data class ReceiverInfo (
      * When an Everyone window ends (Unix seconds).
      */
     var `everyoneUntil`: kotlin.ULong?
+    , 
+    /**
+     * Whether devices that are not paired may ask to pair and send.
+     */
+    var `pairRequests`: kotlin.Boolean
     
 ){
     
@@ -5546,6 +5639,7 @@ public object FfiConverterTypeReceiverInfo: FfiConverterRustBuffer<ReceiverInfo>
             FfiConverterTypeReceivePolicy.read(buf),
             FfiConverterTypeAcceptMode.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5554,7 +5648,8 @@ public object FfiConverterTypeReceiverInfo: FfiConverterRustBuffer<ReceiverInfo>
             FfiConverterOptionalString.allocationSize(value.`instance`) +
             FfiConverterTypeReceivePolicy.allocationSize(value.`policy`) +
             FfiConverterTypeAcceptMode.allocationSize(value.`accept`) +
-            FfiConverterOptionalULong.allocationSize(value.`everyoneUntil`)
+            FfiConverterOptionalULong.allocationSize(value.`everyoneUntil`) +
+            FfiConverterBoolean.allocationSize(value.`pairRequests`)
     )
 
     override fun write(value: ReceiverInfo, buf: ByteBuffer) {
@@ -5563,6 +5658,7 @@ public object FfiConverterTypeReceiverInfo: FfiConverterRustBuffer<ReceiverInfo>
             FfiConverterTypeReceivePolicy.write(value.`policy`, buf)
             FfiConverterTypeAcceptMode.write(value.`accept`, buf)
             FfiConverterOptionalULong.write(value.`everyoneUntil`, buf)
+            FfiConverterBoolean.write(value.`pairRequests`, buf)
     }
 }
 
@@ -5577,6 +5673,14 @@ data class SendOptions (
      * code. Without it, only paired receivers are accepted.
      */
     var `allowUnverified`: kotlin.Boolean
+    , 
+    /**
+     * Pair and send (ADR-0015): a receiver that is not paired is asked to
+     * pair; both users compare a code, both devices then trust each other,
+     * and the files follow. A paired receiver gets a plain send. Takes
+     * precedence over `allow_unverified`.
+     */
+    var `pair`: kotlin.Boolean
     
 ){
     
@@ -5594,15 +5698,18 @@ public object FfiConverterTypeSendOptions: FfiConverterRustBuffer<SendOptions> {
     override fun read(buf: ByteBuffer): SendOptions {
         return SendOptions(
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: SendOptions) = (
-            FfiConverterBoolean.allocationSize(value.`allowUnverified`)
+            FfiConverterBoolean.allocationSize(value.`allowUnverified`) +
+            FfiConverterBoolean.allocationSize(value.`pair`)
     )
 
     override fun write(value: SendOptions, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`allowUnverified`, buf)
+            FfiConverterBoolean.write(value.`pair`, buf)
     }
 }
 
@@ -6137,7 +6244,11 @@ enum class CodePurpose {
     /**
      * Sending to a receiver that is not paired.
      */
-    UNVERIFIED_RECEIVER;
+    UNVERIFIED_RECEIVER,
+    /**
+     * Pairing with a receiver that is not paired, then sending to it.
+     */
+    PAIR_AND_SEND;
 
     
 
@@ -6624,6 +6735,10 @@ enum class ErrorCode {
      */
     SAS_REJECTED,
     /**
+     * The receiver does not take pair-and-send requests (an older version).
+     */
+    PAIR_REQUEST_UNSUPPORTED,
+    /**
      * The peer broke the protocol.
      */
     PROTOCOL_VIOLATION,
@@ -6968,6 +7083,27 @@ sealed class NodeEvent {
     }
     
     /**
+     * A device is now paired (trusted), after both users confirmed the
+     * same code: by `pair_with`, a pairing window, or a pair-and-send
+     * session in either direction.
+     */
+    data class DevicePaired(
+        /**
+         * The operation, for outgoing work.
+         */
+        val `operation`: kotlin.ULong?, 
+        /**
+         * The newly paired device.
+         */
+        val `peer`: io.github.dropumi.ffi.PeerInfo) : NodeEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * A prompt went away; later answers are refused.
      */
     data class PromptClosed(
@@ -7286,61 +7422,65 @@ public object FfiConverterTypeNodeEvent : FfiConverterRustBuffer<NodeEvent>{
             11 -> NodeEvent.PromptOpened(
                 FfiConverterTypePrompt.read(buf),
                 )
-            12 -> NodeEvent.PromptClosed(
+            12 -> NodeEvent.DevicePaired(
+                FfiConverterOptionalULong.read(buf),
+                FfiConverterTypePeerInfo.read(buf),
+                )
+            13 -> NodeEvent.PromptClosed(
                 FfiConverterULong.read(buf),
                 FfiConverterTypePromptCloseReason.read(buf),
                 )
-            13 -> NodeEvent.TransferAccepted(
+            14 -> NodeEvent.TransferAccepted(
                 FfiConverterOptionalULong.read(buf),
                 FfiConverterString.read(buf),
                 )
-            14 -> NodeEvent.TransferProgress(
+            15 -> NodeEvent.TransferProgress(
                 FfiConverterOptionalULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeProgress.read(buf),
                 )
-            15 -> NodeEvent.FileSent(
+            16 -> NodeEvent.FileSent(
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterTypeFileStatus.read(buf),
                 )
-            16 -> NodeEvent.FileSaved(
+            17 -> NodeEvent.FileSaved(
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 )
-            17 -> NodeEvent.FileFailed(
+            18 -> NodeEvent.FileFailed(
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterTypeFileStatus.read(buf),
                 )
-            18 -> NodeEvent.TransferFinished(
+            19 -> NodeEvent.TransferFinished(
                 FfiConverterOptionalULong.read(buf),
                 FfiConverterTypeDirection.read(buf),
                 FfiConverterTypeTransferResult.read(buf),
                 )
-            19 -> NodeEvent.PairingWindowOpened(
+            20 -> NodeEvent.PairingWindowOpened(
                 FfiConverterULong.read(buf),
                 FfiConverterUShort.read(buf),
                 )
-            20 -> NodeEvent.PairingFinished(
+            21 -> NodeEvent.PairingFinished(
                 FfiConverterULong.read(buf),
                 FfiConverterTypePairingResult.read(buf),
                 )
-            21 -> NodeEvent.SessionClosed(
+            22 -> NodeEvent.SessionClosed(
                 FfiConverterOptionalTypePeerInfo.read(buf),
                 FfiConverterString.read(buf),
                 )
-            22 -> NodeEvent.Warning(
+            23 -> NodeEvent.Warning(
                 FfiConverterString.read(buf),
                 )
-            23 -> NodeEvent.EventsDropped(
+            24 -> NodeEvent.EventsDropped(
                 FfiConverterULong.read(buf),
                 )
-            24 -> NodeEvent.ResyncRequired
+            25 -> NodeEvent.ResyncRequired
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -7433,6 +7573,14 @@ public object FfiConverterTypeNodeEvent : FfiConverterRustBuffer<NodeEvent>{
             (
                 4UL
                 + FfiConverterTypePrompt.allocationSize(value.`prompt`)
+            )
+        }
+        is NodeEvent.DevicePaired -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalULong.allocationSize(value.`operation`)
+                + FfiConverterTypePeerInfo.allocationSize(value.`peer`)
             )
         }
         is NodeEvent.PromptClosed -> {
@@ -7614,27 +7762,33 @@ public object FfiConverterTypeNodeEvent : FfiConverterRustBuffer<NodeEvent>{
                 FfiConverterTypePrompt.write(value.`prompt`, buf)
                 Unit
             }
-            is NodeEvent.PromptClosed -> {
+            is NodeEvent.DevicePaired -> {
                 buf.putInt(12)
+                FfiConverterOptionalULong.write(value.`operation`, buf)
+                FfiConverterTypePeerInfo.write(value.`peer`, buf)
+                Unit
+            }
+            is NodeEvent.PromptClosed -> {
+                buf.putInt(13)
                 FfiConverterULong.write(value.`id`, buf)
                 FfiConverterTypePromptCloseReason.write(value.`reason`, buf)
                 Unit
             }
             is NodeEvent.TransferAccepted -> {
-                buf.putInt(13)
+                buf.putInt(14)
                 FfiConverterOptionalULong.write(value.`operation`, buf)
                 FfiConverterString.write(value.`transferId`, buf)
                 Unit
             }
             is NodeEvent.TransferProgress -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterOptionalULong.write(value.`operation`, buf)
                 FfiConverterString.write(value.`transferId`, buf)
                 FfiConverterTypeProgress.write(value.`progress`, buf)
                 Unit
             }
             is NodeEvent.FileSent -> {
-                buf.putInt(15)
+                buf.putInt(16)
                 FfiConverterULong.write(value.`operation`, buf)
                 FfiConverterString.write(value.`transferId`, buf)
                 FfiConverterUInt.write(value.`index`, buf)
@@ -7642,7 +7796,7 @@ public object FfiConverterTypeNodeEvent : FfiConverterRustBuffer<NodeEvent>{
                 Unit
             }
             is NodeEvent.FileSaved -> {
-                buf.putInt(16)
+                buf.putInt(17)
                 FfiConverterString.write(value.`transferId`, buf)
                 FfiConverterUInt.write(value.`index`, buf)
                 FfiConverterString.write(value.`savedAs`, buf)
@@ -7651,49 +7805,49 @@ public object FfiConverterTypeNodeEvent : FfiConverterRustBuffer<NodeEvent>{
                 Unit
             }
             is NodeEvent.FileFailed -> {
-                buf.putInt(17)
+                buf.putInt(18)
                 FfiConverterString.write(value.`transferId`, buf)
                 FfiConverterUInt.write(value.`index`, buf)
                 FfiConverterTypeFileStatus.write(value.`status`, buf)
                 Unit
             }
             is NodeEvent.TransferFinished -> {
-                buf.putInt(18)
+                buf.putInt(19)
                 FfiConverterOptionalULong.write(value.`operation`, buf)
                 FfiConverterTypeDirection.write(value.`direction`, buf)
                 FfiConverterTypeTransferResult.write(value.`result`, buf)
                 Unit
             }
             is NodeEvent.PairingWindowOpened -> {
-                buf.putInt(19)
+                buf.putInt(20)
                 FfiConverterULong.write(value.`operation`, buf)
                 FfiConverterUShort.write(value.`port`, buf)
                 Unit
             }
             is NodeEvent.PairingFinished -> {
-                buf.putInt(20)
+                buf.putInt(21)
                 FfiConverterULong.write(value.`operation`, buf)
                 FfiConverterTypePairingResult.write(value.`result`, buf)
                 Unit
             }
             is NodeEvent.SessionClosed -> {
-                buf.putInt(21)
+                buf.putInt(22)
                 FfiConverterOptionalTypePeerInfo.write(value.`peer`, buf)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
             is NodeEvent.Warning -> {
-                buf.putInt(22)
+                buf.putInt(23)
                 FfiConverterString.write(value.`message`, buf)
                 Unit
             }
             is NodeEvent.EventsDropped -> {
-                buf.putInt(23)
+                buf.putInt(24)
                 FfiConverterULong.write(value.`count`, buf)
                 Unit
             }
             is NodeEvent.ResyncRequired -> {
-                buf.putInt(24)
+                buf.putInt(25)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -7974,7 +8128,8 @@ sealed class Prompt {
      */
     data class Offer(
         /**
-         * Answer with `answer_offer(id, …)`.
+         * Answer with `answer_offer(id, …)`, or `pair_and_accept(id)` for
+         * a pair request.
          */
         val `id`: kotlin.ULong, 
         /**
@@ -7986,9 +8141,21 @@ sealed class Prompt {
          */
         val `peer`: io.github.dropumi.ffi.PeerInfo, 
         /**
-         * Code to compare, for senders that are not paired.
+         * Code to compare, for senders that are not paired and for every
+         * pair request.
          */
         val `code`: kotlin.String?, 
+        /**
+         * The sender asks to pair as well: compare the code, then
+         * `pair_and_accept` pairs both devices and accepts.
+         */
+        val `pairRequest`: kotlin.Boolean, 
+        /**
+         * A pair request that `answer_offer(id, true)` may accept once,
+         * without pairing (Everyone mode, or a paired sender). Otherwise
+         * `answer_offer(id, true)` declines it.
+         */
+        val `canAcceptOnce`: kotlin.Boolean, 
         /**
          * The first files (at most 200; see `offer_files`).
          */
@@ -8068,6 +8235,8 @@ public object FfiConverterTypePrompt : FfiConverterRustBuffer<Prompt>{
                 FfiConverterString.read(buf),
                 FfiConverterTypePeerInfo.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
                 FfiConverterSequenceTypeOfferedFile.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterULong.read(buf),
@@ -8094,6 +8263,8 @@ public object FfiConverterTypePrompt : FfiConverterRustBuffer<Prompt>{
                 + FfiConverterString.allocationSize(value.`transferId`)
                 + FfiConverterTypePeerInfo.allocationSize(value.`peer`)
                 + FfiConverterOptionalString.allocationSize(value.`code`)
+                + FfiConverterBoolean.allocationSize(value.`pairRequest`)
+                + FfiConverterBoolean.allocationSize(value.`canAcceptOnce`)
                 + FfiConverterSequenceTypeOfferedFile.allocationSize(value.`files`)
                 + FfiConverterUInt.allocationSize(value.`fileCount`)
                 + FfiConverterULong.allocationSize(value.`totalBytes`)
@@ -8122,6 +8293,8 @@ public object FfiConverterTypePrompt : FfiConverterRustBuffer<Prompt>{
                 FfiConverterString.write(value.`transferId`, buf)
                 FfiConverterTypePeerInfo.write(value.`peer`, buf)
                 FfiConverterOptionalString.write(value.`code`, buf)
+                FfiConverterBoolean.write(value.`pairRequest`, buf)
+                FfiConverterBoolean.write(value.`canAcceptOnce`, buf)
                 FfiConverterSequenceTypeOfferedFile.write(value.`files`, buf)
                 FfiConverterUInt.write(value.`fileCount`, buf)
                 FfiConverterULong.write(value.`totalBytes`, buf)

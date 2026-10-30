@@ -37,13 +37,23 @@ pub(crate) const INLINE_FILES: usize = 200;
 pub(crate) enum AnswerKind {
     Offer,
     Code,
+    /// "Pair and accept": pair requests only.
+    PairRequest,
+}
+
+/// What the user answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    No,
+    Yes,
+    Pair,
 }
 
 #[derive(Debug)]
 struct Pending {
     prompt: Prompt,
     files: Vec<OfferedFile>,
-    answer: oneshot::Sender<bool>,
+    answer: oneshot::Sender<Answer>,
 }
 
 /// Prompts waiting for an answer.
@@ -101,7 +111,7 @@ impl PromptRegistry {
         self: &Arc<Self>,
         build: impl FnOnce(u64) -> Prompt,
         files: Vec<OfferedFile>,
-    ) -> (Registration, oneshot::Receiver<bool>) {
+    ) -> (Registration, oneshot::Receiver<Answer>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let prompt = build(id);
         let (tx, rx) = oneshot::channel();
@@ -131,7 +141,15 @@ impl PromptRegistry {
         };
         let matches = matches!(
             (kind, &p.prompt),
-            (AnswerKind::Offer, Prompt::Offer { .. }) | (AnswerKind::Code, Prompt::Code { .. })
+            (AnswerKind::Offer, Prompt::Offer { .. })
+                | (AnswerKind::Code, Prompt::Code { .. })
+                | (
+                    AnswerKind::PairRequest,
+                    Prompt::Offer {
+                        pair_request: true,
+                        ..
+                    }
+                )
         );
         if !matches {
             return Err(DropumiError::PromptKindMismatch);
@@ -140,8 +158,15 @@ impl PromptRegistry {
             return Err(DropumiError::PromptNotFound);
         };
         drop(pending);
+        let answer = match (kind, yes) {
+            (AnswerKind::PairRequest, true) => Answer::Pair,
+            (_, true) => Answer::Yes,
+            (_, false) => Answer::No,
+        };
         // A prompt abandoned at this very moment counts as gone.
-        p.answer.send(yes).map_err(|_| DropumiError::PromptNotFound)
+        p.answer
+            .send(answer)
+            .map_err(|_| DropumiError::PromptNotFound)
     }
 
     /// Prompts waiting now, oldest first.
@@ -208,6 +233,7 @@ impl Interaction for UiInteraction {
         let transfer_id = offer.transfer_id.to_hex();
         let peer = PeerInfo::from(&offer.peer);
         let code = offer.sas.map(|c| c.as_digits());
+        let (pair_request, can_accept_once) = (offer.pair_request, offer.can_accept_once);
         let total_bytes = offer.total_bytes;
         let expires_at_ms = expires_at(self.registry.timeouts.consent);
         let (registration, answer) = self.registry.register(
@@ -216,6 +242,8 @@ impl Interaction for UiInteraction {
                 transfer_id,
                 peer,
                 code,
+                pair_request,
+                can_accept_once,
                 files: inline,
                 file_count,
                 total_bytes,
@@ -223,12 +251,12 @@ impl Interaction for UiInteraction {
             },
             files,
         );
-        let accepted = answer.await.unwrap_or(false);
+        let answer = answer.await.unwrap_or(Answer::No);
         drop(registration);
-        if accepted {
-            Decision::Accept
-        } else {
-            Decision::Reject(RejectReason::Declined)
+        match answer {
+            Answer::Yes => Decision::Accept,
+            Answer::Pair => Decision::AcceptAndPair,
+            Answer::No => Decision::Reject(RejectReason::Declined),
         }
     }
 
@@ -237,6 +265,7 @@ impl Interaction for UiInteraction {
         let code = prompt.code.as_digits();
         let purpose = match prompt.purpose {
             SasPurpose::Pairing => CodePurpose::Pairing,
+            SasPurpose::PairAndSend => CodePurpose::PairAndSend,
             _ => CodePurpose::UnverifiedReceiver,
         };
         let operation = self.operation;
@@ -252,7 +281,7 @@ impl Interaction for UiInteraction {
             },
             Vec::new(),
         );
-        let confirmed = answer.await.unwrap_or(false);
+        let confirmed = answer.await.unwrap_or(Answer::No) == Answer::Yes;
         drop(registration);
         confirmed
     }
@@ -295,6 +324,8 @@ mod tests {
                 modified: None,
             }],
             total_bytes: 3,
+            pair_request: false,
+            can_accept_once: false,
         }
     }
 
