@@ -496,6 +496,7 @@ impl Output {
                 sas,
                 files,
                 total_bytes,
+                pair_request,
             } => {
                 let list: Vec<Value> = files
                     .iter()
@@ -506,10 +507,11 @@ impl Output {
                     "offer_received",
                     json!({"transfer_id": transfer_id.to_hex(), "peer": peer_json(peer),
                            "sas": sas.map(|s| s.as_digits()), "files": list,
-                           "total_bytes": total_bytes}),
+                           "total_bytes": total_bytes, "pair_request": pair_request}),
                 );
                 self.human(&format!(
-                    "Incoming: {} file(s), {} from {}",
+                    "Incoming{}: {} file(s), {} from {}",
+                    if *pair_request { " (asks to pair)" } else { "" },
                     files.len(),
                     human_bytes(*total_bytes),
                     peer_line(peer, sas.as_ref())
