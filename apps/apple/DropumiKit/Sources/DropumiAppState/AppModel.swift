@@ -128,6 +128,11 @@ public final class AppModel {
     public private(set) var active: [TransferRecord] = []
     public private(set) var history: [HistoryEntry]
     public private(set) var pairing: PairingSession?
+    /// The result of the last send, shown briefly (`dismissToast()`).
+    public private(set) var toast: Toast?
+    /// Sends whose session also paired the devices (pair and send).
+    private var pairedSends: Set<UInt64> = []
+    private let deviceNameSuggestion: @Sendable () -> String?
     /// What the pairing screen shows.
     public private(set) var pairingFlow = PairingFlow()
     /// This device's pairing window is opening or open, or the core is
@@ -234,9 +239,11 @@ public final class AppModel {
         inbox: ShareInbox? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         timing: PairingTiming = PairingTiming(),
-        timer: any ModelTimer = SystemTimer()
+        timer: any ModelTimer = SystemTimer(),
+        deviceNameSuggestion: @escaping @Sendable () -> String? = DeviceNameSuggestion.system
     ) {
         self.core = core
+        self.deviceNameSuggestion = deviceNameSuggestion
         self.paths = paths
         self.settings = settings
         self.historyStore = HistoryStore(file: paths.historyFile)
@@ -344,6 +351,23 @@ public final class AppModel {
         } catch {
             show(error, title: String(localized: "This device's identity could not be loaded"))
         }
+    }
+
+    /// The name the operating system gives this device, offered at
+    /// onboarding and in Settings › This device; nil when there is none.
+    public var suggestedDeviceName: String? {
+        let name = deviceNameSuggestion()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    /// Whether this device still has the core's default name (`Dropumi-XXXX`).
+    public var hasDefaultDeviceName: Bool {
+        guard let name = identity?.name else { return false }
+        return name.wholeMatch(of: /Dropumi-[0-9A-F]{4}/) != nil
+    }
+
+    public func dismissToast() {
+        toast = nil
     }
 
     public func renameDevice(_ name: String) async {
@@ -1282,7 +1306,11 @@ public final class AppModel {
     private func devicePaired(_ operation: UInt64?, _ peer: PeerInfo) {
         track { await $0.refreshTrusted() }
         if let operation, operation == pairing?.operation || operation == windowOperation { return }
-        if let operation, record(for: operation) == nil { return }
+        if let operation {
+            // One of this device's sends: its result toast says so.
+            if record(for: operation) != nil { pairedSends.insert(operation) }
+            return
+        }
         let name = peer.alias ?? peer.claimedName
         banner = Banner(style: .info, title: String(localized: "Paired with “\(name)”"),
                         message: String(localized: "You can now send files to each other without a code."))
@@ -1569,6 +1597,12 @@ public final class AppModel {
             savedAs: record.fileResults.compactMap(\.savedAs))
         history.insert(entry, at: 0)
         historyStore.save(history)
+        if record.direction == .outgoing {
+            let paired = record.operation.map { pairedSends.remove($0) != nil } ?? false
+            if let next = Toast.forSend(result, to: record.targetName, paired: paired) {
+                toast = next
+            }
+        }
     }
 
     /// The core refused a connection (`not_authorized`). Rate-limited, and

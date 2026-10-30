@@ -104,6 +104,12 @@ final class MacUIStateTests: XCTestCase {
     /// `string`. macOS merges a row's texts into one element, unlike iOS
     /// ("Unverified device, claims …").
     @MainActor
+    /// The first element of any kind whose label contains `string` (a
+    /// history row with a Finder button is one button on macOS).
+    private func labelled(_ scope: XCUIElement, _ string: String) -> XCUIElement {
+        scope.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", string)).element(boundBy: 0)
+    }
+
     private func text(in scope: XCUIElement, containing string: String) -> XCUIElement {
         scope.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", string, string))
             .element(boundBy: 0)
@@ -201,6 +207,47 @@ final class MacUIStateTests: XCTestCase {
         XCTAssertTrue(text(in: sheet, containing: "Unverified device").exists)
     }
 
+    // MARK: Send results and history filters (apps spec 2)
+
+    @MainActor
+    func testSendSuccessShowsAToastThatOpensTransfers() throws {
+        let app = launch("toast-success")
+        let toast = app.otherElements["toast"]
+        XCTAssertTrue(text(in: app, containing: "Sent to “Studio Mac”").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(in: app, containing: "1 file sent and checked.").exists)
+        try audit(app)
+        app.buttons["toast.view"].click()
+        XCTAssertTrue(text(in: app, containing: "History").waitForExistence(timeout: 10), "Transfers is shown")
+        XCTAssertFalse(toast.exists, "View dismisses the toast")
+    }
+
+    @MainActor
+    func testDeclinedSendShowsAFailureToast() throws {
+        let app = launch("toast-failure")
+        XCTAssertTrue(text(in: app, containing: "Declined by “Studio Mac”").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(in: app, containing: "Nothing was sent.").exists)
+        XCTAssertTrue(app.buttons["toast.dismiss"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testHistoryIsGroupedByDayAndFilters() throws {
+        let app = launch("transfers-history")
+        XCTAssertTrue(text(in: app, containing: "Today").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(in: app, containing: "Yesterday").exists)
+        XCTAssertTrue(labelled(app, "IMG_2041.heic").exists)
+        try audit(app)
+        app.buttons["Today"].click()
+        XCTAssertTrue(labelled(app, "Lease-draft.pdf").waitForExistence(timeout: 5))
+        XCTAssertFalse(labelled(app, "IMG_2041.heic").exists, "yesterday's transfer is filtered out")
+        let search = app.textFields["transfers.search"]
+        search.click()
+        search.typeText("zzz")
+        XCTAssertTrue(text(in: app, containing: "No transfers match").waitForExistence(timeout: 5))
+        app.buttons["transfers.clearFilters"].click()
+        XCTAssertTrue(labelled(app, "IMG_2041.heic").waitForExistence(timeout: 5))
+    }
+
     // MARK: Pair and send (ADR-0015)
 
     @MainActor
@@ -272,7 +319,7 @@ final class MacUIStateTests: XCTestCase {
     func testTransfersShowProgressAndHistory() throws {
         let app = launch("transfers")
         let window = mainWindow(app)
-        XCTAssertTrue(text(in: window, containing: "Earlier").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(in: window, containing: "History").waitForExistence(timeout: 10))
         // A history row is one combined element on macOS: its label holds the file name.
         XCTAssertTrue(
             text(in: window, containing: "IMG_2041.heic").exists

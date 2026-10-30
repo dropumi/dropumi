@@ -30,6 +30,17 @@ struct ThisDeviceScreen: View {
                 Text("Nearby devices see this name. It is only a label: devices recognise each other by their key.")
                     .font(DSFont.meta)
                     .foregroundStyle(DS.textSecondary)
+                // Still the default name: offer the OS's name, never rename silently.
+                if model.hasDefaultDeviceName, let suggestion = model.suggestedDeviceName {
+                    Button {
+                        name = suggestion
+                        save()
+                    } label: {
+                        Text("Use “\(suggestion)”")
+                    }
+                    .buttonStyle(TextLinkButtonStyle())
+                    .accessibilityIdentifier("thisDevice.useDeviceName")
+                }
             }
             if let identity = model.identity {
                 VStack(alignment: .leading, spacing: 8) {

@@ -49,6 +49,8 @@ private struct ReadyView: View {
         .modifier(PlatformHooks(model: model))
         #endif
         .overlay(alignment: .top) { BannerHost(model: model) }
+        .overlay(alignment: .bottom) { ToastHost(model: model) }
+        .animation(.default, value: model.toast)
         .onChange(of: model.route) { _, route in
             guard route == .send else { return }
             router.openSend()

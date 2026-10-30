@@ -43,7 +43,8 @@ struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DS.bg)
-        .onAppear { name = model.identity?.name ?? "" }
+        // The OS's name for this device is suggested; the user confirms it.
+        .onAppear { name = model.suggestedDeviceName ?? model.identity?.name ?? "" }
         .onChange(of: model.identity?.name) { _, value in
             if name.isEmpty { name = value ?? "" }
         }
@@ -92,7 +93,7 @@ struct OnboardingView: View {
                 .font(DSFont.body)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("onboarding.name")
-            Text("Anyone on the same network can see it, so avoid your full name.")
+            Text("Nearby devices see this name. You can change it any time.")
                 .font(DSFont.meta)
                 .foregroundStyle(DS.textSecondary)
         }

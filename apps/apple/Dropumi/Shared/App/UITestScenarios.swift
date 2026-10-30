@@ -105,6 +105,13 @@ enum UITestScenario: String, CaseIterable {
     case codePairAndSend = "code-pair-and-send"
     /// A pair and send this device received ended with a pairing.
     case pairedBySend = "paired-by-send"
+    /// A send finished: the success toast, with View.
+    case toastSuccess = "toast-success"
+    /// A send was declined: the failure toast.
+    case toastFailure = "toast-failure"
+    /// Transfers with a history across several days, both directions and
+    /// mixed results.
+    case transfersHistory = "transfers-history"
 
     static let argument = "-dropumi-scenario"
     static let armDelayArgument = "-dropumi-arm-delay-ms"
@@ -137,6 +144,9 @@ enum UITestScenario: String, CaseIterable {
             outgoingDir: root.appendingPathComponent("outgoing", isDirectory: true),
             historyFile: root.appendingPathComponent("history.json"))
         try? paths.prepare()
+        if self == .transfersHistory {
+            HistoryStore(file: paths.historyFile).save(Self.historyFixture(now: Date()))
+        }
         let settings = SettingsStore(defaults: TestHost.defaults())
         settings.onboarded = self != .onboarding
         // Pairing as the core does it, in every scenario (only a pairing
@@ -156,10 +166,28 @@ enum UITestScenario: String, CaseIterable {
     /// minutes.
     private static let testClock = TestClock()
 
+    /// Finished transfers over five days.
+    private static func historyFixture(now: Date) -> [HistoryEntry] {
+        let day: TimeInterval = 86_400
+        func entry(_ id: String, _ ago: TimeInterval, out: Bool, peer: String, file: String,
+                   _ outcome: HistoryEntry.Outcome) -> HistoryEntry {
+            HistoryEntry(
+                id: id, outgoing: out, peerName: peer, peerVerified: true, fileNames: [file], totalBytes: 2_300_000,
+                outcome: outcome, summary: outcome == .completed ? "Sent and checked" : "Declined",
+                finishedAt: now.addingTimeInterval(-ago), savedAs: out ? [] : [file])
+        }
+        return [
+            entry("h1", 60, out: true, peer: "Studio Mac", file: "Lease-draft.pdf", .completed),
+            entry("h2", day + 60, out: false, peer: "Maya's iPhone", file: "IMG_2041.heic", .completed),
+            entry("h3", 2 * day, out: true, peer: "Pixel 8", file: "Beach-trip.mov", .rejected),
+            entry("h4", 4 * day, out: false, peer: "Studio Mac", file: "Invoice-0423.pdf", .completed),
+        ]
+    }
+
     /// The tab the scenario starts on.
     var initialTab: AppTab {
         switch self {
-        case .transfers: .transfers
+        case .transfers, .transfersHistory: .transfers
         case .pairedDevices: .settings
         default: initialSettingsPath.isEmpty ? .nearby : .settings
         }
@@ -228,6 +256,20 @@ enum UITestScenario: String, CaseIterable {
             core.emit(.promptOpened(prompt: Fixtures.code(purpose: .pairAndSend)))
         case .pairedBySend:
             core.emit(.devicePaired(operation: nil, peer: Fixtures.peer(trusted: true, alias: "Maya's iPhone")))
+        case .toastSuccess, .toastFailure:
+            let file = model.paths.outgoingDir.appendingPathComponent("Lease-draft.pdf")
+            try? Data([1]).write(to: file)
+            model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: true)])
+            let success = self == .toastSuccess
+            Task { @MainActor in
+                await model.sendDraft(to: .nearby(instance: "dropumi-00000002"), targetName: "Studio Mac", pair: false)
+                guard let operation = model.active.first?.operation else { return }
+                var result = Fixtures.result(success ? .completed : .rejected)
+                result.filesStored = success ? 1 : 0
+                core.emit(.transferFinished(operation: operation, direction: .outgoing, result: result))
+            }
+        case .transfersHistory:
+            break
         case .transfers:
             core.emit(
                 .offerReceived(transferId: "cc", peer: paired, files: 1, totalBytes: 4_100_000),
