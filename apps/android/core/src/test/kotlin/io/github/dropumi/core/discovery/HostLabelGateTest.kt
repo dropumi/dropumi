@@ -7,16 +7,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostLabelGateTest {
-    /** Nothing has been observed yet: every Android device is browse-only. */
+    /** Only the observed pair (API 36, module 372038420) advertises; every other device is browse-only. */
     @Test
-    fun nsdGateClosedByDefault() {
+    fun nsdGateOpensOnlyForTheObservedPair() {
+        assertTrue(HostLabelGate.OBSERVED.allows(36, 372_038_420L))
         for (sdk in 26..40) {
-            for (module in listOf(null, 0L, 1L, 350_000_000L, Long.MAX_VALUE)) {
+            for (module in listOf(null, 0L, 1L, 350_000_000L, 372_038_419L, 372_038_421L, Long.MAX_VALUE)) {
                 assertFalse("API $sdk module $module", HostLabelGate.OBSERVED.allows(sdk, module))
             }
         }
+        for (sdk in (26..40) - 36) {
+            assertFalse("API $sdk", HostLabelGate.OBSERVED.allows(sdk, 372_038_420L))
+        }
+    }
+
+    @Test
+    fun nsdClosedGateRegistersNothing() {
         val port = FakeNsdPort()
-        val nsd = adapter(port, gate = HostLabelGate.OBSERVED)
+        val nsd = adapter(port, gate = HostLabelGate(emptyList()))
         assertFalse(nsd.gateOpen)
         assertEquals(AdvertiseState.GateClosed, nsd.state.value)
         val refusal = runCatching { nsd.advertise(ad("dropumi-11111111")) }.exceptionOrNull() as NsdFailure

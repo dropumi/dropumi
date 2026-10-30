@@ -25,12 +25,21 @@ class HostLabelGate(private val observed: List<Observed>) {
         /** The first API level whose NSD runs in the Connectivity module. */
         const val MODULE_SDK = 33
 
+        /** The Connectivity (Tethering) module whose version the gate reads. */
+        const val MODULE_PACKAGE = "com.google.android.tethering"
+
         /**
-         * The pairs observed so far: none. Spike S-AN2 has not recorded a host
-         * label that is random per advertisement on any image or device, so
-         * every Android device is browse-only (it sees others; peers reach it
-         * after pairing or by address).
+         * The pairs observed so far (spike S-AN2): one.
+         *
+         * - API 36, module 372038420 (one Android 16 phone, arm64-v8a,
+         *   2026-10-30): two registrations from the app's adapter
+         *   (`NsdInGuestTest`), watched from a Mac with `dns-sd -Z`, published
+         *   the SRV host `Android_` plus 8 random-looking letters and digits,
+         *   never the phone's device name. The label was the same for both
+         *   registrations (stable at least within a boot), so it is a
+         *   linkable identifier like the TXT `fp` hint, not the owner's name
+         *   (R21). Every other pair stays browse-only until observed.
          */
-        val OBSERVED = HostLabelGate(emptyList())
+        val OBSERVED = HostLabelGate(listOf(Observed(36, 372_038_420L..372_038_420L)))
     }
 }

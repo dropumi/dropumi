@@ -787,6 +787,16 @@ class AppModelTest {
         return Setup(model, core, root)
     }
 
+    /** On the observed pair (API 36, module 372038420) the app advertises, so other devices list it. */
+    @Test
+    fun observedPairReceivesWithAdvertiseTrue() = runTest {
+        val adapter = NsdAdapterCore(RegistrationPort(), HostLabelGate.OBSERVED, 36, 372_038_420L, { listOf("192.168.1.5") })
+        val s = makeModel(adapter)
+        s.model.start()
+        s.model.finishOnboarding()
+        assertTrue(s.core.starts().single().options.advertise)
+    }
+
     /** Where the gate is closed, the core is told not to advertise, and the UI says browse-only. */
     @Test
     fun gateClosedReceivesWithAdvertiseFalse() = runTest {
