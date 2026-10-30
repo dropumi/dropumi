@@ -2,7 +2,7 @@
 //! The responder's (receiver's) transfer machine.
 //!
 //! ```text
-//! AwaitOffer → CollectingOffer → AwaitDecision
+//! [AwaitPairResult →] AwaitOffer → CollectingOffer → AwaitDecision
 //!   → ExpectFileStart(next): FileStart(next, 0) | FileAbort(next) | Complete (iff next == count)
 //!   → ReceivingFile(i, remaining): DATA(1..=remaining) | FileEnd(i) (iff remaining == 0) | FileAbort(i)
 //!   → Completing → Done
@@ -22,6 +22,8 @@ use crate::message::{AckStatus, Decoded, ErrorCode, FileHash, Message, Role, dec
 
 #[derive(Debug)]
 enum State {
+    /// Pair-and-send only: the sender's `PairResult{true}` comes first.
+    AwaitPairResult,
     AwaitOffer,
     CollectingOffer {
         transfer_id: TransferId,
@@ -43,10 +45,24 @@ enum State {
     Closed,
 }
 
+/// The receiver's own PairResult in a pair-and-send session (v1 §12.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PairAnswer {
+    /// A plain transfer: no PairResult.
+    Off,
+    /// Due before the decision.
+    Pending,
+    /// Sent.
+    Sent(bool),
+}
+
 /// What an inbound frame means for the receiver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReceiverEvent<'a> {
+    /// The sender confirmed the SAS of a pair-and-send session; its offer
+    /// follows.
+    PairingConfirmed,
     /// Part of the offer arrived; nothing to do yet.
     Pending,
     /// The complete, validated offer.
@@ -88,6 +104,7 @@ pub enum ReceiverEvent<'a> {
 #[derive(Debug)]
 pub struct ReceiverMachine {
     state: State,
+    pair_answer: PairAnswer,
     request: Option<TransferRequest>,
     hasher: blake3::Hasher,
     pending_ack: Option<u32>,
@@ -105,8 +122,21 @@ impl ReceiverMachine {
     /// A machine waiting for an offer.
     #[must_use]
     pub fn new() -> Self {
+        Self::starting(State::AwaitOffer, PairAnswer::Off)
+    }
+
+    /// A machine for a pair-and-send session (v1 §12.9): the sender's
+    /// `PairResult{true}` comes before its offer, and this side's
+    /// [`Self::pair_result`] before the decision.
+    #[must_use]
+    pub fn new_pair_transfer() -> Self {
+        Self::starting(State::AwaitPairResult, PairAnswer::Pending)
+    }
+
+    fn starting(state: State, pair_answer: PairAnswer) -> Self {
         Self {
-            state: State::AwaitOffer,
+            state,
+            pair_answer,
             request: None,
             hasher: blake3::Hasher::new(),
             pending_ack: None,
@@ -199,6 +229,9 @@ impl ReceiverMachine {
         encoded_len: usize,
     ) -> Result<(State, ReceiverEvent<'a>), ProtocolError> {
         match (state, msg) {
+            (State::AwaitPairResult, Message::PairResult { confirmed: true }) => {
+                Ok((State::AwaitOffer, ReceiverEvent::PairingConfirmed))
+            }
             (
                 State::AwaitOffer,
                 Message::Offer {
@@ -359,6 +392,9 @@ impl ReceiverMachine {
     /// [`ProtocolError::Violation`] unless an offer awaits a decision.
     pub fn accept(&mut self) -> Result<Message, ProtocolError> {
         let id = self.decision_id()?;
+        if self.pair_answer == PairAnswer::Pending {
+            return Err(ProtocolError::Violation("decision before the pair result"));
+        }
         self.state = State::ExpectFileStart { next: 0 };
         Ok(Message::Accept { transfer_id: id })
     }
@@ -369,11 +405,36 @@ impl ReceiverMachine {
     /// [`ProtocolError::Violation`] unless an offer awaits a decision.
     pub fn reject(&mut self, reason: RejectReason) -> Result<Message, ProtocolError> {
         let id = self.decision_id()?;
+        match self.pair_answer {
+            PairAnswer::Pending => {
+                return Err(ProtocolError::Violation("decision before the pair result"));
+            }
+            PairAnswer::Sent(true) => {
+                return Err(ProtocolError::Violation("reject after pairing"));
+            }
+            PairAnswer::Off | PairAnswer::Sent(false) => {}
+        }
         self.state = State::Done;
         Ok(Message::Reject {
             transfer_id: id,
             reason,
         })
+    }
+
+    /// This side's PairResult in a pair-and-send session, sent before the
+    /// decision: `true` only once the user chose to pair and trust is
+    /// stored; the decision after a `true` must be Accept.
+    ///
+    /// # Errors
+    /// [`ProtocolError::Violation`] outside a pair-and-send session, before
+    /// the offer is complete, or if already sent.
+    pub fn pair_result(&mut self, confirmed: bool) -> Result<Message, ProtocolError> {
+        self.decision_id()?;
+        if self.pair_answer != PairAnswer::Pending {
+            return Err(ProtocolError::Violation("no pair result due"));
+        }
+        self.pair_answer = PairAnswer::Sent(confirmed);
+        Ok(Message::PairResult { confirmed })
     }
 
     fn decision_id(&self) -> Result<TransferId, ProtocolError> {
