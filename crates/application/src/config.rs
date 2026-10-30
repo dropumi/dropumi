@@ -67,6 +67,9 @@ pub struct AdmissionLimits {
     pub preauth_per_ip: usize,
     /// Authenticated sessions in total.
     pub sessions: usize,
+    /// How long an IP address is refused pair-and-send requests after one
+    /// of its requests ended without trust (v1 §12.9).
+    pub pair_request_cooldown: Duration,
 }
 
 impl Default for AdmissionLimits {
@@ -75,6 +78,7 @@ impl Default for AdmissionLimits {
             preauth_global: 16,
             preauth_per_ip: 4,
             sessions: 4,
+            pair_request_cooldown: Duration::from_secs(60),
         }
     }
 }
@@ -90,6 +94,10 @@ pub struct SendRequest {
     pub expect: Option<FingerprintPrefix>,
     /// Allow an unverified receiver after local SAS confirmation.
     pub allow_unverified: bool,
+    /// Pair and send (ADR-0015): an unverified receiver is asked to pair,
+    /// both users compare the code, and the files follow; a trusted
+    /// receiver gets a plain transfer.
+    pub pair: bool,
     /// Optional bandwidth cap in bytes per second (testing and pacing).
     pub throttle_bps: Option<u64>,
     /// How long to browse for name or fingerprint targets.
@@ -105,4 +113,7 @@ pub struct ReceiveConfig {
     pub policy: TransferPolicy,
     /// Stop after the first session that delivered an offer.
     pub once: bool,
+    /// Take pair-and-send requests from devices that are not paired
+    /// (ADR-0015). Off by default in the CLI.
+    pub pair_requests: bool,
 }

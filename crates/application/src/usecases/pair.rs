@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use dropumi_domain::error::{Phase, TransferError};
-use dropumi_domain::peer::Intent;
+use dropumi_domain::peer::{Intent, Peer};
 use dropumi_domain::trust::{PairingMethod, TrustedDevice};
 use dropumi_protocol::frame::Frame;
 use dropumi_protocol::limits::MAX_CONSECUTIVE_IGNORABLE;
@@ -161,7 +161,9 @@ where
             Intent::Pair => ResponderDecision::Allow {
                 verified: trust.get(&info.fingerprint).ok().flatten().is_some(),
             },
-            Intent::Transfer => ResponderDecision::Deny,
+            // A pairing window takes PAIR only; pair and send needs a
+            // receiver (v1 §12.2).
+            Intent::Transfer | Intent::PairTransfer => ResponderDecision::Deny,
         },
     )
     .await
@@ -315,39 +317,60 @@ where
     if !(local && remote) {
         return PairOutcome::Failed(TransferError::PairingRejected);
     }
+    match store_pairing(deps.trust, deps.clock, &deps.events, &peer, view).await {
+        Ok(paired) => PairOutcome::Paired(paired),
+        Err(e) => PairOutcome::Failed(e),
+    }
+}
+
+/// Stores `peer` as trusted (method SAS) after both users confirmed the
+/// same code, in a PAIR or a pair-and-send session, and emits
+/// [`AppEvent::Paired`]. The alias is the claimed name the user saw next to
+/// the code.
+///
+/// # Errors
+/// The store's error, except [`StoreError::NotDurable`] (the entry is in
+/// place: a [`PAIRED_NOT_DURABLE`] warning is emitted instead).
+pub(crate) async fn store_pairing<T: TrustStore, K: Clock>(
+    trust: &T,
+    clock: &K,
+    events: &EventSink,
+    peer: &Peer,
+    view: PeerView,
+) -> Result<PeerView, TransferError> {
     let device = TrustedDevice {
         fingerprint: peer.identity.fingerprint,
         public_key: Some(peer.identity.public_key),
         alias: Some(view.claimed_name.clone()),
         method: PairingMethod::Sas,
-        added_at: deps.clock.now(),
-        last_seen: Some(deps.clock.now()),
+        added_at: clock.now(),
+        last_seen: Some(clock.now()),
     };
-    match deps.trust.upsert(device) {
+    match trust.upsert(device) {
         Ok(()) => {}
         // The entry is in place (the store reports this only after its
         // commit point): the pairing succeeded, only durability is
         // unconfirmed.
         Err(StoreError::NotDurable(_)) => {
-            deps.events
+            events
                 .emit(AppEvent::Warning {
                     message: PAIRED_NOT_DURABLE.into(),
                 })
                 .await;
         }
-        Err(e) => return PairOutcome::Failed(e.into()),
+        Err(e) => return Err(e.into()),
     }
     let paired = PeerView {
         trusted: true,
         alias: Some(view.claimed_name.clone()),
         ..view
     };
-    deps.events
+    events
         .emit(AppEvent::Paired {
             peer: paired.clone(),
         })
         .await;
-    PairOutcome::Paired(paired)
+    Ok(paired)
 }
 
 /// How the local code prompt ended.

@@ -155,12 +155,14 @@ pub enum AppEvent {
         transfer_id: TransferId,
         /// The sender.
         peer: PeerView,
-        /// Verification code for unverified senders.
+        /// Verification code for unverified senders and pair requests.
         sas: Option<SasCode>,
         /// Offered files (names are untrusted wire names).
         files: Vec<FileEntry>,
         /// Total bytes.
         total_bytes: u64,
+        /// The sender asks to pair as well (ADR-0015).
+        pair_request: bool,
     },
     /// The offer was accepted.
     Accepted {

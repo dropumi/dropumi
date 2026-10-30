@@ -647,6 +647,7 @@ async fn cancel_while_resolving_a_name_stops_send() {
         paths,
         expect: None,
         allow_unverified: false,
+        pair: false,
         throttle_bps: None,
         discover_timeout: Duration::from_secs(3_600),
         allow_loopback: true,
