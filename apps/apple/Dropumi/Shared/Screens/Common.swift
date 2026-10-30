@@ -258,8 +258,7 @@ struct ThisDeviceSummary: View {
 
     var body: some View {
         Button {
-            router.tab = .settings
-            router.settingsPath = [.thisDevice]
+            router.openThisDevice()
         } label: {
             HStack(spacing: 10) {
                 DeviceAvatar(symbol: Icons.device, size: 34)

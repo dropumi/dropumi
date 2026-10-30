@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import Foundation
 import Observation
 
 enum AppTab: Hashable {
@@ -32,12 +33,36 @@ final class Router {
     var requestFilePicker = false
 
     func openSend(preselected: String? = nil) {
-        tab = .nearby
-        if case .send = nearbyPath.last {
-            nearbyPath[nearbyPath.count - 1] = .send(preselected: preselected)
-        } else {
-            nearbyPath = [.send(preselected: preselected)]
+        switchTab(to: .nearby) { [self] in
+            if case .send = nearbyPath.last {
+                nearbyPath[nearbyPath.count - 1] = .send(preselected: preselected)
+            } else {
+                nearbyPath = [.send(preselected: preselected)]
+            }
         }
+    }
+
+    /// Path changes waiting for their tab's root screen to appear.
+    @ObservationIgnored private var pending: [AppTab: () -> Void] = [:]
+
+    /// Selects `tab`, then changes paths. On macOS 27.2 changing a tab's
+    /// navigation path before its stack is on screen crashes SwiftUI
+    /// (`NavigationColumnState.boundPathChange`, run 2026-10-30, also when
+    /// deferred by one main-loop turn), so after a tab switch the change
+    /// waits until that tab's root screen appears (`tabAppeared`).
+    private func switchTab(to newTab: AppTab, then change: @escaping () -> Void) {
+        guard tab != newTab else {
+            change()
+            return
+        }
+        pending[newTab] = change
+        tab = newTab
+    }
+
+    /// A tab's root screen appeared: apply its waiting path change.
+    func tabAppeared(_ appeared: AppTab) {
+        guard let change = pending.removeValue(forKey: appeared) else { return }
+        change()
     }
 
     /// Pair a device, on top of the current tab's screens, so Done goes back
@@ -53,8 +78,7 @@ final class Router {
             settingsPath = Self.cut(settingsPath, after: .pairing) ?? settingsPath + [.pairing]
         case .transfers:
             nearbyPath = Self.cut(nearbyPath, at: .pairing)
-            tab = .settings
-            settingsPath = [.pairing]
+            switchTab(to: .settings) { [self] in settingsPath = [.pairing] }
         }
     }
 
@@ -66,6 +90,21 @@ final class Router {
         case .settings, .transfers:
             settingsPath.append(.pairByAddress)
         }
+    }
+
+    /// Settings › This device.
+    func openThisDevice() {
+        switchTab(to: .settings) { [self] in settingsPath = [.thisDevice] }
+    }
+
+    /// A send started: back to the start of each tab, staying on this one.
+    /// Switching to Transfers right after popping the stack crashed SwiftUI
+    /// on macOS 27.2 (`NavigationColumnState.boundPathChange` on the next
+    /// path change, run 2026-10-30); the transfer's result says where to
+    /// find it instead.
+    func returnAfterSend() {
+        nearbyPath = []
+        settingsPath = []
     }
 
     /// Mac: the main window closed. A pairing screen shown again later would

@@ -131,9 +131,7 @@ struct ConnectByAddressScreen: View {
             // is asked to pair (both compare a code).
             await model.sendDraft(to: target, targetName: name, pair: true)
             if model.draft.isEmpty {
-                router.nearbyPath = []
-                router.settingsPath = []
-                router.tab = .transfers
+                router.returnAfterSend()
             }
         }
     }

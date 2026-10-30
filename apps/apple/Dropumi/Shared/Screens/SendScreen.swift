@@ -238,8 +238,7 @@ struct SendScreen: View {
                 to: .nearby(instance: peer.instance), targetName: peer.name,
                 pair: peer.hintAlias == nil)
             if model.draft.isEmpty {
-                router.nearbyPath = []
-                router.tab = .transfers
+                router.returnAfterSend()
             }
         }
     }
