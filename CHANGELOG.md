@@ -110,6 +110,13 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
   - `pair_and_accept(prompt_id)`, `CodePurpose::PairAndSend` and `NodeEvent::DevicePaired`.
 - Manual pairing and the one-shot pairing window are unchanged. Threat model: goal G46, residual risk R25.
 
+#### Fixed (found by the real-device auto-test)
+
+- **A device no longer lists itself in Nearby** after its receiver restarts (seen on a Galaxy, Android 16, after
+  pairing). The facade now keeps a withdrawn advertisement's name in its own-records filter (the last 64 names), since
+  the platform can still report the old record until its goodbye arrives. Regression test:
+  `ffi/discovery withdrawn_own_instance_is_never_listed`.
+
 #### Core changes (each test-first)
 
 - The receiver can cancel one incoming transfer by id; an offer that reuses the id of a running transfer is rejected `BUSY` before anyone is asked (protocol draft §13.2 MAY rule; no wire change).

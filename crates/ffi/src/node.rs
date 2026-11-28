@@ -1433,7 +1433,8 @@ impl Engine {
     fn withdraw_advertisement(&self) {
         let instance = lock(&self.state).advertised.take();
         if let (Some(instance), Some(platform)) = (instance, self.platform.clone()) {
-            self.peers.remove_own(&instance);
+            // The name stays in the own-records filter: the platform can
+            // still report this record late, and it is never a peer.
             drop(on_app_thread(move || platform.withdraw(instance)));
         }
     }

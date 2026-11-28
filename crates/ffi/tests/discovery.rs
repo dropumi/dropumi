@@ -249,6 +249,43 @@ fn own_advertisement_not_listed() {
     assert!(!listed.contains(&own));
 }
 
+/// A record of this device's own withdrawn advertisement can still arrive
+/// late (Android NSD reports it until the goodbye lands). It must never be
+/// listed as a nearby device (seen on a Galaxy after pairing restarted the
+/// receiver).
+#[test]
+fn withdrawn_own_instance_is_never_listed() {
+    let lan = Lan::new();
+    let adapter = lan.adapter();
+    let mut b = node_with(Setup {
+        discovery: Some(Arc::clone(&adapter)),
+        ..Setup::default()
+    });
+    let (_, old) = advertised_receiver(&b, ReceivePolicy::TrustedOnly);
+    b.node.start_discovery().unwrap();
+    let ad: ServiceAd = adapter.advertised.lock().unwrap()[0].clone();
+    b.node.stop_accepting();
+    // Withdrawal runs on its own thread: poll (20 ms, bounded).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !adapter.withdrawn.lock().unwrap().contains(&old) {
+        assert!(Instant::now() < deadline, "advertisement not withdrawn");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The platform reports the old record again, after the withdrawal.
+    lan.publish(ad);
+    // A real peer arriving afterwards proves the late record was processed.
+    let other = on_lan(&lan);
+    let (_, theirs) = advertised_receiver(&other, ReceivePolicy::TrustedOnly);
+    found(&mut b, &theirs);
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec![theirs]);
+}
+
 #[test]
 fn discovery_unavailable_without_adapter() {
     let a = node();

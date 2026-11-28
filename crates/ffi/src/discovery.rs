@@ -8,7 +8,7 @@
 //! the network can advertise. Everything found is a hint; identity is only
 //! established by the handshake.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -25,6 +25,8 @@ use crate::types::{NearbyPeer, NodeEvent};
 
 /// Devices kept in the nearby list.
 pub(crate) const MAX_PEERS: usize = 256;
+/// Own instance names remembered (one per advertisement in this process).
+pub(crate) const OWN_INSTANCES_MAX: usize = 64;
 /// The DNS-SD service type.
 pub const SERVICE_TYPE: &str = "_dropumi._tcp";
 
@@ -124,7 +126,12 @@ impl BrowseSink {
 /// Devices currently seen.
 pub(crate) struct PeerTable {
     peers: Mutex<HashMap<String, DiscoveredPeer>>,
-    own: Mutex<HashSet<String>>,
+    /// Every instance name this node advertised in this process, oldest
+    /// first (at most [`OWN_INSTANCES_MAX`]). A name stays after its
+    /// advertisement is withdrawn: the platform can still report the old
+    /// record late (before its goodbye), and it must never be listed as a
+    /// peer. Names are random per advertisement, so none is another device's.
+    own: Mutex<VecDeque<String>>,
     mailbox: Arc<Mailbox>,
     /// Reads the trust list for "looks like" hints.
     trusted: Box<dyn Fn() -> Vec<TrustedDevice> + Send + Sync>,
@@ -161,7 +168,15 @@ impl PeerTable {
 
     /// Remembers one of this device's own instance names.
     pub(crate) fn add_own(&self, instance: &str) {
-        lock(&self.own).insert(instance.to_owned());
+        {
+            let mut own = lock(&self.own);
+            if !own.iter().any(|o| o == instance) {
+                own.push_back(instance.to_owned());
+                while own.len() > OWN_INSTANCES_MAX {
+                    own.pop_front();
+                }
+            }
+        }
         if lock(&self.peers).remove(instance).is_some() {
             self.mailbox.push(NodeEvent::PeerLost {
                 instance: instance.to_owned(),
@@ -169,12 +184,14 @@ impl PeerTable {
         }
     }
 
+    /// Forgets an own name whose registration failed (it was never on the
+    /// network). A withdrawn advertisement keeps its name: see `own`.
     pub(crate) fn remove_own(&self, instance: &str) {
-        lock(&self.own).remove(instance);
+        lock(&self.own).retain(|o| o != instance);
     }
 
     fn resolved(&self, instance: &str, entries: &[TxtEntry], addresses: &[String], port: u16) {
-        if instance.is_empty() || port == 0 || lock(&self.own).contains(instance) {
+        if instance.is_empty() || port == 0 || lock(&self.own).iter().any(|o| o == instance) {
             return;
         }
         let addrs: Vec<IpAddr> = addresses
@@ -439,6 +456,48 @@ mod tests {
         assert_eq!(t.list().len(), 1);
         sink.lost("dropumi-bbbbbbbb".into());
         assert!(t.list().is_empty());
+    }
+
+    #[test]
+    fn removed_own_instance_is_listed_again_only_after_remove_own() {
+        let (t, _m) = table(Vec::new());
+        let sink = t.sink();
+        t.add_own("dropumi-aaaaaaaa");
+        t.add_own("dropumi-aaaaaaaa");
+        assert_eq!(lock(&t.own).len(), 1, "a name is kept once");
+        t.remove_own("dropumi-aaaaaaaa");
+        sink.resolved(
+            "dropumi-aaaaaaaa".into(),
+            Vec::new(),
+            vec!["10.0.0.2".into()],
+            1,
+        );
+        assert_eq!(
+            t.list().len(),
+            1,
+            "a failed registration's name is not filtered"
+        );
+    }
+
+    #[test]
+    fn own_instances_cap_evicts_oldest() {
+        let (t, _m) = table(Vec::new());
+        let sink = t.sink();
+        for i in 0..=OWN_INSTANCES_MAX {
+            t.add_own(&format!("dropumi-{i:08x}"));
+        }
+        assert_eq!(lock(&t.own).len(), OWN_INSTANCES_MAX);
+        // The oldest name was evicted; the newest is still filtered.
+        sink.resolved(
+            "dropumi-00000000".into(),
+            Vec::new(),
+            vec!["10.0.0.2".into()],
+            1,
+        );
+        let newest = format!("dropumi-{OWN_INSTANCES_MAX:08x}");
+        sink.resolved(newest, Vec::new(), vec!["10.0.0.3".into()], 1);
+        let listed: Vec<String> = t.list().into_iter().map(|p| p.instance).collect();
+        assert_eq!(listed, vec!["dropumi-00000000".to_owned()]);
     }
 
     #[test]
