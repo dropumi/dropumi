@@ -594,6 +594,18 @@ class AppModel(
     suspend fun refreshTrusted() {
         val trusted = quietly { core.trustedDevices() } ?: emptyList()
         update { copy(trusted = trusted) }
+        refreshNearbyLabels()
+    }
+
+    /**
+     * The core works out "paired" labels (`hintAlias`) from the trust list
+     * each time it is asked; after a trust change the rows already listed
+     * take the new labels (no row is added or removed here).
+     */
+    private suspend fun refreshNearbyLabels() {
+        if (_state.value.nearby.isEmpty()) return
+        val fresh = quietly { core.nearbyPeers() }?.associateBy { it.instance } ?: return
+        update { copy(nearby = sortedNearby(nearby.map { fresh[it.instance] ?: it })) }
     }
 
     /** Adds a paired device by its full fingerprint. Returns whether it is now paired. */
@@ -1592,6 +1604,16 @@ class AppModel(
      */
     private fun devicePaired(operation: ULong?, peer: PeerInfo) {
         scope.launch { refreshTrusted() }
+        // The record took the peer before pairing (not trusted, no alias);
+        // its history entry must name the paired device.
+        if (operation != null) {
+            updateRecord({ it.operation == operation }) { copy(peer = peer) }
+        } else {
+            updateRecord({
+                it.direction == Direction.INCOMING && it.phase !is TransferPhase.Finished &&
+                    it.peer?.fingerprint == peer.fingerprint
+            }) { copy(peer = peer) }
+        }
         if (operation != null) {
             if (_state.value.active.any { it.operation == operation && it.direction == Direction.OUTGOING }) {
                 pairedSends += operation

@@ -1778,6 +1778,62 @@ class AppModelTest {
         assertEquals(1, s.model.state.value.trusted.size)
     }
 
+    // Paired labels after pair and send (found on real devices: Mac and Galaxy)
+
+    @Test
+    fun devicePairedRefreshesNearbyLabels() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001"))))
+        assertNull(s.model.state.value.nearby.single().hintAlias)
+        // The core now works out the label from the new trust entry.
+        s.core.emit(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001", hintAlias = "Maya")))
+        s.model.apply(listOf(NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya"))))
+        advanceUntilIdle()
+        assertEquals("Maya", s.model.state.value.nearby.single().hintAlias)
+    }
+
+    @Test
+    fun aTrustChangeRefreshesNearbyLabels() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001", hintAlias = "Maya"))))
+        s.core.emit(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001")))
+        s.model.refreshTrusted()
+        assertNull("a forgotten device is no longer labelled paired", s.model.state.value.nearby.single().hintAlias)
+    }
+
+    @Test
+    fun pairAndSendHistoryUsesThePairedNameWhenReceiving() = runTest {
+        val s = makeModel()
+        s.model.apply(
+            listOf(
+                NodeEvent.OfferReceived("aa", Fixtures.peer(), 1u, 10u),
+                NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya")),
+                NodeEvent.TransferFinished(null, Direction.INCOMING, Fixtures.result(TransferStatus.COMPLETED)),
+            ),
+        )
+        val entry = s.model.state.value.history.first()
+        assertEquals("Maya", entry.peerName)
+        assertTrue(entry.peerVerified)
+    }
+
+    @Test
+    fun pairAndSendHistoryUsesThePairedNameWhenSending() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya's phone", pair = true)
+        val op = requireNotNull(s.model.state.value.active.first().operation)
+        s.model.apply(
+            listOf(
+                NodeEvent.OfferSent(op, "bb", Fixtures.peer(), 1u, 1u),
+                NodeEvent.DevicePaired(op, Fixtures.peer(trusted = true, alias = "Maya")),
+                NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.COMPLETED, "bb")),
+            ),
+        )
+        val entry = s.model.state.value.history.first()
+        assertEquals("Maya", entry.peerName)
+        assertTrue(entry.peerVerified)
+    }
+
     /** The pairing screen shows its own result card: no banner for its request. */
     @Test
     fun devicePairedByThePairingScreenShowsNoBanner() = runTest {
