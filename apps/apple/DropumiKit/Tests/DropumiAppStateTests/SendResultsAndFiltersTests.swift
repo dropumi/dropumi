@@ -249,3 +249,57 @@ private func result(
         #expect(none.suggestedDeviceName == nil)
     }
 }
+
+/// Found on real devices (Mac, Galaxy): after pair and send, Nearby still
+/// said "Not paired" and history said "Unverified device".
+@MainActor
+@Suite struct PairedLabelsTests {
+    @Test func devicePairedRefreshesNearbyLabels() async throws {
+        let (model, core) = try makeModel()
+        model.apply([.peerFound(peer: Fixtures.nearby("Maya's iPhone", instance: "dropumi-00000001"))])
+        #expect(model.nearby.first?.hintAlias == nil)
+        // The core now works out the label from the new trust entry.
+        core.emit(.peerFound(peer: Fixtures.nearby("Maya's iPhone", instance: "dropumi-00000001", hintAlias: "Maya")))
+        model.apply([.devicePaired(operation: nil, peer: Fixtures.peer(name: "Maya's iPhone", trusted: true, alias: "Maya"))])
+        await model.idle()
+        #expect(model.nearby.first?.hintAlias == "Maya")
+        #expect(model.nearby.count == 1, "only listed rows are relabelled")
+    }
+
+    @Test func aTrustChangeRefreshesNearbyLabels() async throws {
+        let (model, core) = try makeModel()
+        model.apply([.peerFound(peer: Fixtures.nearby("Maya's iPhone", instance: "dropumi-00000001", hintAlias: "Maya"))])
+        core.emit(.peerFound(peer: Fixtures.nearby("Maya's iPhone", instance: "dropumi-00000001")))
+        await model.refreshTrusted()
+        #expect(model.nearby.first?.hintAlias == nil, "a forgotten device is no longer labelled paired")
+    }
+
+    @Test func pairAndSendHistoryUsesThePairedNameWhenSending() async throws {
+        let (model, _) = try makeModel()
+        let file = model.paths.outgoingDir.appendingPathComponent("x.bin")
+        try Data([1]).write(to: file)
+        model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: true)])
+        await model.sendDraft(to: .nearby(instance: "i"), targetName: "Maya's iPhone", pair: true)
+        let op = try #require(model.active.first?.operation)
+        model.apply([
+            .offerSent(operation: op, transferId: "aa", peer: Fixtures.peer(), files: 1, totalBytes: 1),
+            .devicePaired(operation: op, peer: Fixtures.peer(trusted: true, alias: "Maya")),
+            .transferFinished(operation: op, direction: .outgoing, result: result(.completed, stored: 1)),
+        ])
+        let entry = try #require(model.history.first)
+        #expect(entry.peerName == "Maya")
+        #expect(entry.peerVerified)
+    }
+
+    @Test func pairAndSendHistoryUsesThePairedNameWhenReceiving() async throws {
+        let (model, _) = try makeModel()
+        model.apply([
+            .offerReceived(transferId: "aa", peer: Fixtures.peer(), files: 1, totalBytes: 10),
+            .devicePaired(operation: nil, peer: Fixtures.peer(trusted: true, alias: "Maya")),
+            .transferFinished(operation: nil, direction: .incoming, result: result(.completed, stored: 1)),
+        ])
+        let entry = try #require(model.history.first)
+        #expect(entry.peerName == "Maya")
+        #expect(entry.peerVerified)
+    }
+}

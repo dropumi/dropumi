@@ -442,6 +442,22 @@ public final class AppModel {
 
     public func refreshTrusted() async {
         trusted = (try? await work { [core] in try core.trustedDevices() }) ?? []
+        await refreshNearbyLabels()
+    }
+
+    /// The core works out "paired" labels (`hintAlias`) from the trust list
+    /// each time it is asked; after a trust change the rows already listed
+    /// take the new labels (no row is added or removed here).
+    private func refreshNearbyLabels() async {
+        guard !nearby.isEmpty else { return }
+        let fresh = await work { [core] in core.nearbyPeers() }
+        let byInstance = Dictionary(fresh.map { ($0.instance, $0) }, uniquingKeysWith: { first, _ in first })
+        nearby = nearby.map { byInstance[$0.instance] ?? $0 }
+        sortNearby()
+    }
+
+    private func sortNearby() {
+        nearby.sort { ($0.hintAlias != nil ? 0 : 1, $0.name) < ($1.hintAlias != nil ? 0 : 1, $1.name) }
     }
 
     public func trust(fingerprint: String, alias: String?) async -> Bool {
@@ -1305,6 +1321,15 @@ public final class AppModel {
     /// side) gets a banner.
     private func devicePaired(_ operation: UInt64?, _ peer: PeerInfo) {
         track { await $0.refreshTrusted() }
+        // The record took the peer before pairing (not trusted, no alias);
+        // its history entry must name the paired device.
+        if let operation, let r = record(for: operation) {
+            r.peer = peer
+        } else if operation == nil,
+                  let r = active.first(where: { $0.direction == .incoming && !$0.isFinished
+                      && $0.peer?.fingerprint == peer.fingerprint }) {
+            r.peer = peer
+        }
         if let operation, operation == pairing?.operation || operation == windowOperation { return }
         if let operation {
             // One of this device's sends: its result toast says so.
@@ -1410,7 +1435,7 @@ public final class AppModel {
             } else {
                 nearby.append(peer)
             }
-            nearby.sort { ($0.hintAlias != nil ? 0 : 1, $0.name) < ($1.hintAlias != nil ? 0 : 1, $1.name) }
+            sortNearby()
             discoveryProblem = nil
             localNetworkDenied = false
         case let .peerLost(instance):
