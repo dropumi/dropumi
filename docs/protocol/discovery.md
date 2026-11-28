@@ -98,7 +98,10 @@ affected hint is dropped.
 
 *Reference:* browsing commands never advertise, so a browser does not see its own record; there is no self-filter.
 The app facade (`dropumi-ffi`) can advertise and browse at the same time, so it filters out its own instance names
-(the one it requested and the one the platform reports as registered).
+(the one it requested and the one the platform reports as registered). A name stays filtered after its advertisement
+is withdrawn, because the platform can still report the old record until its goodbye arrives (seen with Android NSD
+after a receiver restart). The facade remembers the last 64 names it advertised in the process; names are random per
+advertisement, so the filter never hides another device. Only a name whose registration failed is forgotten.
 
 *Reference (apps):* the platform hands TXT values to the facade as raw bytes; a value that is not valid UTF-8 is
 treated as empty, as above. Android's NSD API returns the TXT record as a map, so key order and duplicates are lost
