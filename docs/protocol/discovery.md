@@ -103,6 +103,15 @@ is withdrawn, because the platform can still report the old record until its goo
 after a receiver restart). The facade remembers the last 64 names it advertised in the process; names are random per
 advertisement, so the filter never hides another device. Only a name whose registration failed is forgotten.
 
+*Reference (apps):* one device can have several records at once: every advertisement gets a new instance name, and a
+device that crashed or was killed sent no goodbye, so its old record stays cached (Android NSD keeps it, possibly with a
+port that is closed now). The facade treats records with the same `fp` hint **and** the same sanitized name as one
+device and lists only the newest; records without a hint are never grouped. `PeerFound` and `PeerLost` follow the
+listed rows (a newer record replaces the row; losing it lists the next newest again). A nearby send dials the listed
+record's addresses first, then the device's other records (newest first, each with its own port, at most 8
+candidates). Another record is tried only when a connection fails, so which record answered never decides identity:
+the key is checked exactly as for any nearby target ([§8](#8-resolving-targets-and-choosing-addresses)).
+
 *Reference (apps):* the platform hands TXT values to the facade as raw bytes; a value that is not valid UTF-8 is
 treated as empty, as above. Android's NSD API returns the TXT record as a map, so key order and duplicates are lost
 before Dropumi sees them; how it treats key case is UNVERIFIED.
