@@ -116,6 +116,11 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
   pairing). The facade now keeps a withdrawn advertisement's name in its own-records filter (the last 64 names), since
   the platform can still report the old record until its goodbye arrives. Regression test:
   `ffi/discovery withdrawn_own_instance_is_never_listed`.
+- **One row per device in Nearby, and a send no longer dials a stale record's closed port.** A device that was killed
+  left its old record cached (Android NSD), so the Galaxy listed the Mac twice and the newer row could fail with "No
+  answer". Records with the same hint and name are now one row (the newest), and a nearby send falls back to the
+  device's other records when a connection fails. The key check is unchanged. Regression test:
+  `ffi/discovery nearby_send_falls_back_to_the_devices_live_record`.
 
 #### Core changes (each test-first)
 

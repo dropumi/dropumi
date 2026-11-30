@@ -1032,18 +1032,26 @@ impl Engine {
     ) -> Result<(Vec<Target>, Option<FingerprintPrefix>), DropumiError> {
         match target {
             SendTarget::Nearby { instance } => {
-                let peer = self
-                    .peers
-                    .get(instance)
+                // The listed record first, then the device's older records
+                // (a stale one can point at a port that is closed now). They
+                // are dialled in order; another record is only tried when a
+                // connection fails, and the key check below is the same.
+                let records = self.peers.same_device(instance);
+                let peer = records
+                    .first()
+                    .cloned()
                     .ok_or_else(|| DropumiError::NotFound {
                         detail: "that device is no longer nearby".into(),
                     })?;
-                let targets: Vec<Target> = peer
-                    .addrs
-                    .iter()
-                    .take(MAX_ADDRESSES)
-                    .map(|ip| Target::Addr(SocketAddr::new(*ip, peer.port)))
-                    .collect();
+                let mut targets: Vec<Target> = Vec::new();
+                for record in &records {
+                    for ip in &record.addrs {
+                        let target = Target::Addr(SocketAddr::new(*ip, record.port));
+                        if targets.len() < MAX_ADDRESSES && !targets.contains(&target) {
+                            targets.push(target);
+                        }
+                    }
+                }
                 // A hint that names exactly one paired device pins that
                 // device's full key; the handshake then checks it before
                 // anything is sent. Without a match the send is unverified.

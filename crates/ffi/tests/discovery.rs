@@ -249,6 +249,49 @@ fn own_advertisement_not_listed() {
     assert!(!listed.contains(&own));
 }
 
+/// A device that was killed sends no goodbye, so a newer stale record of it
+/// can stay cached with a port that is closed now (seen on a Galaxy: the
+/// Mac listed twice, and the newer row dialled a dead port). The device is
+/// listed once, and a send to that row reaches the device's live record.
+#[test]
+fn nearby_send_falls_back_to_the_devices_live_record() {
+    let lan = Lan::new();
+    let adapter = lan.adapter();
+    let mut a = on_lan(&lan);
+    let b = node_with(Setup {
+        discovery: Some(Arc::clone(&adapter)),
+        ..Setup::default()
+    });
+    pair_manually(&a, &b);
+    let (_, live) = advertised_receiver(&b, ReceivePolicy::TrustedOnly);
+    // The same device's record from an earlier launch: same name and hint, a closed port.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut stale: ServiceAd = adapter.advertised.lock().unwrap()[0].clone();
+    stale.instance = "dropumi-5ta1e000".into();
+    stale.port = closed;
+    a.node.start_discovery().unwrap();
+    found(&mut a, &live);
+    lan.publish(stale);
+    found(&mut a, "dropumi-5ta1e000");
+    let listed: Vec<String> = a
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(
+        listed,
+        vec!["dropumi-5ta1e000".to_owned()],
+        "one row for the device: its newest record"
+    );
+    send_file(&a, "dropumi-5ta1e000", false);
+    assert_eq!(finished(&mut a).status, TransferStatus::Completed);
+}
+
 /// A record of this device's own withdrawn advertisement can still arrive
 /// late (Android NSD reports it until the goodbye lands). It must never be
 /// listed as a nearby device (seen on a Galaxy after pairing restarted the
