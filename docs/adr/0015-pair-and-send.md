@@ -55,6 +55,20 @@
 - Trust is still created only after both people confirm the same committed SAS, and only on both sides together, as in PAIR.
 - Manual pairing and the pairing window keep working unchanged.
 
+### Pair again (apps, 2026-12-02)
+
+- **The case:** one device removed the pairing and the other still has it. A send from the other device is refused
+  with NOT_AUTHORIZED. The refusal is authentic: a paired send pins the full key before msg3.
+- **The apps** then show "“‹name›” no longer trusts this device" with **Pair again**. Nothing happens until the user
+  taps it.
+- **The tap:**
+  - removes the device locally;
+  - resends the same files as a pair request, so the other person sees the usual pair-and-receive prompt and both
+    compare the code.
+- A second refusal shows the ordinary error, with no loop.
+- The core is unchanged: PAIR_TRANSFER is still downgraded to TRANSFER for a responder the initiator trusts, so a
+  paired peer cannot ask for a re-pair by itself.
+
 ### Negative
 - While an app receives (the apps' default), any device nearby can make it show a pair request. A user who accepts without comparing codes trusts that device. The window no longer limits trust to a moment the user chose (R25).
 - Mitigations:

@@ -112,6 +112,11 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
 
 #### Fixed (found by the real-device auto-test)
 
+- **"Pair again".** When a device removed the pairing but this one still had it, a send ended at "Only paired
+  devices". The apps now say "“‹name›” no longer trusts this device" and offer **Pair again**. The tap forgets the
+  device here and resends the same files as a pair request, so both people compare a code. Nothing happens without
+  the tap. Tests: `PairAgainTests` (Swift) and `AppModelTest` (Android).
+
 - **A device no longer lists itself in Nearby** after its receiver restarts (seen on a Galaxy, Android 16, after
   pairing). The facade now keeps a withdrawn advertisement's name in its own-records filter (the last 64 names), since
   the platform can still report the old record until its goodbye arrives. Regression test:
