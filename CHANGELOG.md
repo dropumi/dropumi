@@ -117,6 +117,12 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
   device here and resends the same files as a pair request, so both people compare a code. Nothing happens without
   the tap. Tests: `PairAgainTests` (Swift) and `AppModelTest` (Android).
 
+- **A device no longer lists itself after the app restarts** (seen on a Galaxy, Android 17: for a moment after a
+  relaunch, the killed process's record was still reported under a name the new process never knew). The facade also
+  filters every record carrying this device's own `fp` hint; a display filter only, since the key is checked on every
+  connection. Regression tests: `ffi/discovery own_record_from_an_earlier_process_is_not_listed`,
+  `ffi/discovery reset_identity_changes_the_own_hint`.
+
 - **A device no longer lists itself in Nearby** after its receiver restarts (seen on a Galaxy, Android 16, after
   pairing). The facade now keeps a withdrawn advertisement's name in its own-records filter (the last 64 names), since
   the platform can still report the old record until its goodbye arrives. Regression test:

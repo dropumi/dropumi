@@ -102,6 +102,13 @@ The app facade (`dropumi-ffi`) can advertise and browse at the same time, so it 
 is withdrawn, because the platform can still report the old record until its goodbye arrives (seen with Android NSD
 after a receiver restart). The facade remembers the last 64 names it advertised in the process; names are random per
 advertisement, so the filter never hides another device. Only a name whose registration failed is forgotten.
+The facade also filters every record whose `fp` hint is this device's own hint. A killed app sends no goodbye, so after
+a restart the platform can still report the earlier process's record under a name this process never knew (seen with
+Android NSD: the phone listed itself for a moment). Like every hint, this is a display filter only:
+- a device that copies this device's hint hides only itself from this device's list, and gains nothing, since the
+  key is checked on every connection;
+- another device is hidden only if its hint collides with this one (1 in 2^40);
+- after an identity reset the hint changes, and records with the old hint list as another device until they expire.
 
 *Reference (apps):* one device can have several records at once: every advertisement gets a new instance name, and a
 device that crashed or was killed sent no goodbye, so its old record stays cached (Android NSD keeps it, possibly with a
