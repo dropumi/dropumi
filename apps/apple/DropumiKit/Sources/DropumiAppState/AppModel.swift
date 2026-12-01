@@ -140,8 +140,9 @@ public final class AppModel {
         let fingerprint: String
     }
     private var pairAgainOffer: PairAgainOffer?
-    /// Where each running send goes (for "Pair again").
-    private var sendTargets: [String: SendTarget] = [:]
+    /// Where each running send goes (for "Pair again"), and the paired device whose
+    /// full key it pins, if any (`pinnedDevice(for:)`).
+    private var sendTargets: [String: (target: SendTarget, pinned: String?)] = [:]
     /// Sends started by "Pair again": a second refusal is final.
     private var pairAgainSends: Set<String> = []
     private let deviceNameSuggestion: @Sendable () -> String?
@@ -788,10 +789,28 @@ public final class AppModel {
                 phase: .connecting, startedAt: clock())
             active.insert(record, at: 0)
             held[record.id] = files
-            sendTargets[record.id] = target
+            sendTargets[record.id] = (target, pinnedDevice(for: target))
             draft.removeAll()
         } catch {
             show(error, title: String(localized: "Not sent"))
+        }
+    }
+
+    /// The paired device a send to `target` pins, by the core's rule (`resolve_target`):
+    /// a nearby row whose hint names exactly one paired device, or an address pinned to
+    /// a paired device's full fingerprint. The handshake checks that key before msg3,
+    /// and a plain send stops before msg3 at a key that is not paired, so a refusal
+    /// of a pinned send can only come from this device.
+    private func pinnedDevice(for target: SendTarget) -> String? {
+        switch target {
+        case let .nearby(instance):
+            guard let hint = nearby.first(where: { $0.instance == instance })?.fingerprintHint,
+                  !hint.isEmpty else { return nil }
+            let matches = trusted.filter { $0.fingerprint.hasPrefix(hint) }
+            return matches.count == 1 ? matches[0].fingerprint : nil
+        case let .address(_, expect):
+            guard let expect else { return nil }
+            return trusted.first { $0.fingerprint == expect }?.fingerprint
         }
     }
 
@@ -1642,16 +1661,18 @@ public final class AppModel {
         record.finishedAt = clock()
         if let op = record.operation { operations[op] = nil }
         let files = held.removeValue(forKey: record.id) ?? []
-        let target = sendTargets.removeValue(forKey: record.id)
+        let sentTo = sendTargets.removeValue(forKey: record.id)
         let retried = pairAgainSends.remove(record.id) != nil
-        // A paired device refused this send: it no longer trusts this one. Its key
-        // was checked (a paired send pins it before msg3), so the refusal is its own.
+        // A paired device refused this send: it no longer trusts this one. The send
+        // pinned its key (checked before msg3), so the refusal is its own. The core
+        // reports no peer here: the refusal replaces the responder's Hello.
         // Keep the files for "Pair again"; nothing changes until the user taps it.
-        if record.direction == .outgoing, result.status == .failed, result.error == .notAuthorized,
-           !retried, let target, let peer = record.peer, peer.trusted {
+        let offered = record.direction == .outgoing && result.status == .failed
+            && result.error == .notAuthorized && !retried && sentTo?.pinned != nil
+        if offered, let sentTo, let fingerprint = sentTo.pinned {
             releasePairAgainOffer()
             pairAgainOffer = PairAgainOffer(
-                files: files, target: target, name: record.targetName, fingerprint: peer.fingerprint)
+                files: files, target: sentTo.target, name: record.targetName, fingerprint: fingerprint)
         } else {
             for file in files { file.release() }
         }
@@ -1673,8 +1694,7 @@ public final class AppModel {
         historyStore.save(history)
         if record.direction == .outgoing {
             let paired = record.operation.map { pairedSends.remove($0) != nil } ?? false
-            if let offer = pairAgainOffer, offer.fingerprint == record.peer?.fingerprint,
-               result.error == .notAuthorized, !retried {
+            if offered {
                 toast = Toast.pairAgain(record.targetName)
             } else if let next = Toast.forSend(result, to: record.targetName, paired: paired) {
                 releasePairAgainOffer()
