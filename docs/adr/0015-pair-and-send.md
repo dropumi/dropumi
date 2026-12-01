@@ -59,6 +59,11 @@
 
 - **The case:** one device removed the pairing and the other still has it. A send from the other device is refused
   with NOT_AUTHORIZED. The refusal is authentic: a paired send pins the full key before msg3.
+- **How the apps recognise it:** the core reports no peer for this refusal, because the refusal takes the place of
+  the responder's Hello. So the apps note, when the send starts, whether it pins a paired device: a nearby row whose
+  hint names exactly one paired device (the core's own rule), or an address pinned to a paired fingerprint. Only a
+  pinned send's NOT_AUTHORIZED offers Pair again. A plain send to a key that is not paired stops before msg3
+  (UNVERIFIED_PEER), so it cannot get here.
 - **The apps** then show "“‹name›” no longer trusts this device" with **Pair again**. Nothing happens until the user
   taps it.
 - **The tap:**
