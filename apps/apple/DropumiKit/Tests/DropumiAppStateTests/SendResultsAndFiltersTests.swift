@@ -303,3 +303,71 @@ private func result(
         #expect(entry.peerVerified)
     }
 }
+
+/// The other device removed the pairing; this one still had it ("Pair again").
+@MainActor
+@Suite struct PairAgainTests {
+    private func refusedSend(_ model: AppModel, trusted: Bool) async throws -> UInt64 {
+        let file = model.paths.outgoingDir.appendingPathComponent("x.bin")
+        try Data([1]).write(to: file)
+        model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: true)])
+        await model.sendDraft(to: .nearby(instance: "i"), targetName: "Maya", pair: !trusted)
+        let op = try #require(model.active.first?.operation)
+        model.apply([
+            .connected(operation: op, peer: Fixtures.peer(trusted: trusted, alias: trusted ? "Maya" : nil)),
+            .transferFinished(operation: op, direction: .outgoing, result: result(.failed, stored: 0, error: .notAuthorized)),
+        ])
+        return op
+    }
+
+    @Test func notAuthorizedFromAPairedDeviceOffersPairAgain() async throws {
+        let (model, _) = try makeModel()
+        _ = try await refusedSend(model, trusted: true)
+        #expect(model.toast?.action == .pairAgain)
+        #expect(model.toast?.title == "“Maya” no longer trusts this device")
+        #expect(model.toast?.staysUntilDismissed == true)
+    }
+
+    @Test func pairAgainForgetsTheDeviceAndResendsWithPair() async throws {
+        let (model, core) = try makeModel()
+        _ = try await refusedSend(model, trusted: true)
+        await model.pairAgain()
+        let calls = core.calls
+        let untrust = try #require(calls.firstIndex { if case .untrust = $0 { return true } else { return false } })
+        let sends = calls.indices.filter { if case .send = calls[$0] { return true } else { return false } }
+        let resend = try #require(sends.last)
+        #expect(untrust < resend, "forget first, then send")
+        guard case let .send(_, paths, allowUnverified, pair) = calls[resend] else { Issue.record("no send"); return }
+        #expect(pair && !allowUnverified)
+        #expect(paths.map { URL(fileURLWithPath: $0).lastPathComponent } == ["x.bin"], "the same files")
+        #expect(model.toast == nil)
+    }
+
+    @Test func notAuthorizedFromAnUnpairedDeviceKeepsTheCatalogToast() async throws {
+        let (model, _) = try makeModel()
+        _ = try await refusedSend(model, trusted: false)
+        #expect(model.toast?.action == .openTransfers)
+        #expect(model.toast?.title == "Not sent to “Maya”")
+    }
+
+    @Test func aSecondRefusalDoesNotOfferPairAgain() async throws {
+        let (model, _) = try makeModel()
+        _ = try await refusedSend(model, trusted: true)
+        await model.pairAgain()
+        let op = try #require(model.active.first?.operation)
+        model.apply([
+            .connected(operation: op, peer: Fixtures.peer(trusted: true, alias: "Maya")),
+            .transferFinished(operation: op, direction: .outgoing, result: result(.failed, stored: 0, error: .notAuthorized)),
+        ])
+        #expect(model.toast?.action == .openTransfers, "no loop")
+    }
+
+    @Test func dismissingThePairAgainToastReleasesTheHeldFiles() async throws {
+        let (model, _) = try makeModel()
+        _ = try await refusedSend(model, trusted: true)
+        let staged = model.paths.outgoingDir.appendingPathComponent("x.bin")
+        #expect(FileManager.default.fileExists(atPath: staged.path), "kept for Pair again")
+        model.dismissToast()
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
+    }
+}

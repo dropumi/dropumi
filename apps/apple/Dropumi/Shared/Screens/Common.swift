@@ -163,7 +163,7 @@ struct ToastHost: View {
                 .transition(.move(edge: .bottom))
                 .task(id: toast.id) {
                     AccessibilityNotification.Announcement("\(toast.title). \(toast.message)").post()
-                    guard !voiceOver else { return }
+                    guard !voiceOver, !toast.staysUntilDismissed else { return }
                     try? await Task.sleep(for: .seconds(6))
                     if model.toast?.id == toast.id { model.dismissToast() }
                 }
@@ -171,6 +171,10 @@ struct ToastHost: View {
     }
 
     private func open(_ toast: Toast) {
+        if toast.action == .pairAgain {
+            Task { await model.pairAgain() }
+            return
+        }
         model.dismissToast()
         // A tab switch only, never with a path change (Router.switchTab).
         if toast.action == .openTransfers { router.tab = .transfers }
@@ -193,7 +197,11 @@ private struct ToastView: View {
                 Text(verbatim: toast.message).font(DSFont.meta).foregroundStyle(DS.textSecondary)
             }
             Spacer(minLength: 4)
-            if toast.action != nil {
+            if toast.action == .pairAgain {
+                Button("Pair again", action: view)
+                    .buttonStyle(TextLinkButtonStyle())
+                    .accessibilityIdentifier("toast.pairAgain")
+            } else if toast.action != nil {
                 Button("View", action: view)
                     .buttonStyle(TextLinkButtonStyle())
                     .accessibilityIdentifier("toast.view")

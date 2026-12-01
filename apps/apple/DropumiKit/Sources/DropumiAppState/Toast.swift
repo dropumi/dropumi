@@ -8,7 +8,12 @@ import Foundation
 
 public struct Toast: Equatable, Identifiable, Sendable {
     public enum Style: Sendable { case success, failure }
-    public enum Action: Equatable, Sendable { case openTransfers }
+    public enum Action: Equatable, Sendable {
+        /// "View": opens Transfers.
+        case openTransfers
+        /// "Pair again": the other device no longer trusts this one (AppModel.pairAgain()).
+        case pairAgain
+    }
 
     public let id = UUID()
     public let style: Style
@@ -24,6 +29,15 @@ public struct Toast: Equatable, Identifiable, Sendable {
     }
 
     public static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+
+    /// A toast with an action the user must choose stays until dismissed.
+    public var staysUntilDismissed: Bool { action == .pairAgain }
+
+    /// A paired device refused this one (`not_authorized`): it removed the pairing.
+    public static func pairAgain(_ name: String) -> Toast {
+        Toast(style: .failure, title: String(localized: "“\(name)” no longer trusts this device"),
+              message: String(localized: "Pair again to send. You'll both compare a code."), action: .pairAgain)
+    }
 
     /// The toast for a finished send to `name`, or nil when this device
     /// cancelled it (the user already knows). `paired`: the send also paired

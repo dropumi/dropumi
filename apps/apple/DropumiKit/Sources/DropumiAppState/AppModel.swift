@@ -132,6 +132,18 @@ public final class AppModel {
     public private(set) var toast: Toast?
     /// Sends whose session also paired the devices (pair and send).
     private var pairedSends: Set<UInt64> = []
+    /// A refused send to a paired device, kept while its "Pair again" toast shows.
+    private struct PairAgainOffer {
+        let files: [OutgoingFile]
+        let target: SendTarget
+        let name: String
+        let fingerprint: String
+    }
+    private var pairAgainOffer: PairAgainOffer?
+    /// Where each running send goes (for "Pair again").
+    private var sendTargets: [String: SendTarget] = [:]
+    /// Sends started by "Pair again": a second refusal is final.
+    private var pairAgainSends: Set<String> = []
     private let deviceNameSuggestion: @Sendable () -> String?
     /// What the pairing screen shows.
     public private(set) var pairingFlow = PairingFlow()
@@ -367,7 +379,32 @@ public final class AppModel {
     }
 
     public func dismissToast() {
+        if toast?.action == .pairAgain { releasePairAgainOffer() }
         toast = nil
+    }
+
+    private func releasePairAgainOffer() {
+        for file in pairAgainOffer?.files ?? [] { file.release() }
+        pairAgainOffer = nil
+    }
+
+    /// "Pair again": the other device removed the pairing. Forget it here too, then
+    /// send the same files as a pair request (ADR-0015): both people compare a code,
+    /// and trust comes back only if both confirm. Runs only on the user's tap.
+    public func pairAgain() async {
+        guard let offer = pairAgainOffer else { return }
+        pairAgainOffer = nil
+        toast = nil
+        let fingerprint = offer.fingerprint
+        _ = try? await work { [core] in try core.untrust(fingerprint) }
+        await refreshTrusted()
+        let kept = draft
+        draft = offer.files
+        await sendDraft(to: offer.target, targetName: offer.name, pair: true)
+        if let started = active.first, started.direction == .outgoing, draft.isEmpty {
+            pairAgainSends.insert(started.id)
+        }
+        draft = kept + draft
     }
 
     public func renameDevice(_ name: String) async {
@@ -751,6 +788,7 @@ public final class AppModel {
                 phase: .connecting, startedAt: clock())
             active.insert(record, at: 0)
             held[record.id] = files
+            sendTargets[record.id] = target
             draft.removeAll()
         } catch {
             show(error, title: String(localized: "Not sent"))
@@ -1603,8 +1641,19 @@ public final class AppModel {
         record.phase = .finished(result)
         record.finishedAt = clock()
         if let op = record.operation { operations[op] = nil }
-        for file in held.removeValue(forKey: record.id) ?? [] {
-            file.release()
+        let files = held.removeValue(forKey: record.id) ?? []
+        let target = sendTargets.removeValue(forKey: record.id)
+        let retried = pairAgainSends.remove(record.id) != nil
+        // A paired device refused this send: it no longer trusts this one. Its key
+        // was checked (a paired send pins it before msg3), so the refusal is its own.
+        // Keep the files for "Pair again"; nothing changes until the user taps it.
+        if record.direction == .outgoing, result.status == .failed, result.error == .notAuthorized,
+           !retried, let target, let peer = record.peer, peer.trusted {
+            releasePairAgainOffer()
+            pairAgainOffer = PairAgainOffer(
+                files: files, target: target, name: record.targetName, fingerprint: peer.fingerprint)
+        } else {
+            for file in files { file.release() }
         }
         active.removeAll { $0.id == record.id }
         let label = record.peerLabel
@@ -1624,7 +1673,11 @@ public final class AppModel {
         historyStore.save(history)
         if record.direction == .outgoing {
             let paired = record.operation.map { pairedSends.remove($0) != nil } ?? false
-            if let next = Toast.forSend(result, to: record.targetName, paired: paired) {
+            if let offer = pairAgainOffer, offer.fingerprint == record.peer?.fingerprint,
+               result.error == .notAuthorized, !retried {
+                toast = Toast.pairAgain(record.targetName)
+            } else if let next = Toast.forSend(result, to: record.targetName, paired: paired) {
+                releasePairAgainOffer()
                 toast = next
             }
         }
