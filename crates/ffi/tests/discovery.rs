@@ -329,6 +329,61 @@ fn withdrawn_own_instance_is_never_listed() {
     assert_eq!(listed, vec![theirs]);
 }
 
+/// A record of this device as an earlier process advertised it: our hint, a
+/// name this process never used.
+fn earlier_record(instance: &str, hint: &str) -> ServiceAd {
+    ServiceAd {
+        service_type: "_dropumi._tcp".into(),
+        instance: instance.into(),
+        port: 47321,
+        txt: txt(&[("v", "1"), ("n", "Maya's phone"), ("fp", hint)]),
+    }
+}
+
+/// An app that was killed sent no goodbye; after a restart the platform can
+/// still report its old record (seen on a Galaxy). This device never lists
+/// itself.
+#[test]
+fn own_record_from_an_earlier_process_is_not_listed() {
+    let lan = Lan::new();
+    let mut b = on_lan(&lan);
+    b.node.start_discovery().unwrap();
+    let hint = b.node.identity().unwrap().fingerprint_hint;
+    lan.publish(earlier_record("dropumi-0f3a9f6a", &hint));
+    let other = on_lan(&lan);
+    let (_, theirs) = advertised_receiver(&other, ReceivePolicy::TrustedOnly);
+    found(&mut b, &theirs);
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec![theirs]);
+}
+
+/// After a reset the hint changes: records with the old hint are another key
+/// now and are listed; records with the new hint are this device.
+#[test]
+fn reset_identity_changes_the_own_hint() {
+    let lan = Lan::new();
+    let mut b = on_lan(&lan);
+    b.node.start_discovery().unwrap();
+    let old = b.node.identity().unwrap().fingerprint_hint;
+    let new = b.node.reset_identity().unwrap().fingerprint_hint;
+    assert_ne!(old, new);
+    lan.publish(earlier_record("dropumi-00000002", &new));
+    lan.publish(earlier_record("dropumi-00000001", &old));
+    found(&mut b, "dropumi-00000001");
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec!["dropumi-00000001".to_owned()]);
+}
+
 #[test]
 fn discovery_unavailable_without_adapter() {
     let a = node();

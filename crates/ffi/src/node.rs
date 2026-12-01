@@ -317,6 +317,9 @@ impl DropumiNode {
         let id = self
             .engine
             .applied(store.reset(), || store.load_or_create())?;
+        self.engine
+            .peers
+            .set_own_hint(Some(id.fingerprint().hint()));
         Ok(identity_info(&id))
     }
 
@@ -427,6 +430,11 @@ impl DropumiNode {
         if lock(&self.engine.state).browsing {
             return Ok(());
         }
+        // Never list this device itself, also as an earlier process advertised it.
+        let identity = self.engine.identity.load_or_create()?;
+        self.engine
+            .peers
+            .set_own_hint(Some(identity.fingerprint().hint()));
         let sink = self.engine.peers.sink();
         app_call(move || platform.start_browse(sink))?.map_err(|e| {
             DropumiError::DiscoveryUnavailable {
@@ -1414,6 +1422,7 @@ impl Engine {
             versions: SUPPORTED_VERSIONS.to_vec(),
         });
         // Filter our own records out before the platform reports them.
+        self.peers.set_own_hint(Some(identity.fingerprint().hint()));
         self.peers.add_own(&ad.instance);
         let requested = ad.instance.clone();
         let registered = on_app_thread(move || platform.advertise(ad)).await;

@@ -150,6 +150,13 @@ pub(crate) struct PeerTable {
     /// record late (before its goodbye), and it must never be listed as a
     /// peer. Names are random per advertisement, so none is another device's.
     own: Mutex<VecDeque<String>>,
+    /// This device's own `fp` hint. A record carrying it is this device's
+    /// advertisement too, also one an earlier process of the app made under a
+    /// name this process never knew (a killed process sends no goodbye, and
+    /// Android NSD can still report its record after a restart). A display
+    /// filter only: a device that copies the hint hides itself from this list
+    /// and gains nothing, since the key is checked on every connection.
+    own_hint: Mutex<Option<String>>,
     mailbox: Arc<Mailbox>,
     /// Reads the trust list for "looks like" hints.
     trusted: Box<dyn Fn() -> Vec<TrustedDevice> + Send + Sync>,
@@ -173,6 +180,7 @@ impl PeerTable {
             peers: Mutex::default(),
             seq: AtomicU64::new(0),
             own: Mutex::default(),
+            own_hint: Mutex::default(),
             mailbox,
             trusted,
             allow_loopback,
@@ -199,6 +207,17 @@ impl PeerTable {
         self.change(None, |peers| {
             peers.remove(instance);
         });
+    }
+
+    /// Sets this device's own `fp` hint (see `own_hint`) and drops the records
+    /// that carry it.
+    pub(crate) fn set_own_hint(&self, hint: Option<String>) {
+        *lock(&self.own_hint) = hint.clone();
+        if let Some(hint) = hint {
+            self.change(None, |peers| {
+                peers.retain(|_, s| s.peer.fp_hint.as_deref() != Some(hint.as_str()));
+            });
+        }
     }
 
     /// Forgets an own name whose registration failed (it was never on the
@@ -236,6 +255,9 @@ impl PeerTable {
             })
             .collect();
         let hints = txt::parse(decoded.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        if hints.fp_hint.is_some() && *lock(&self.own_hint) == hints.fp_hint {
+            return;
+        }
         let peer = DiscoveredPeer {
             instance: crate::types::display_safe(instance),
             name: hints.name,
@@ -753,6 +775,57 @@ mod tests {
         sink.resolved(newest, Vec::new(), vec!["10.0.0.3".into()], 1);
         let listed: Vec<String> = t.list().into_iter().map(|p| p.instance).collect();
         assert_eq!(listed, vec!["dropumi-00000000".to_owned()]);
+    }
+
+    /// An earlier process of this app advertised under a name this process
+    /// never used (seen on a Galaxy after a restart). Its hint is ours.
+    #[test]
+    fn record_with_own_hint_is_never_listed() {
+        let (t, _m) = table(Vec::new());
+        let sink = t.sink();
+        t.set_own_hint(Some("AAAAAAAA".into()));
+        record(
+            &sink,
+            "dropumi-0f3a9f6a",
+            "Maya's phone (old name)",
+            Some("AAAAAAAA"),
+            "10.0.0.5",
+            47321,
+        );
+        record(
+            &sink,
+            "dropumi-00000002",
+            "Studio Mac",
+            Some("BBBBBBBB"),
+            "10.0.0.2",
+            47321,
+        );
+        let listed: Vec<String> = t.list().into_iter().map(|p| p.instance).collect();
+        assert_eq!(listed, vec!["dropumi-00000002".to_owned()]);
+    }
+
+    #[test]
+    fn setting_own_hint_drops_a_listed_row() {
+        let (t, m) = table(Vec::new());
+        let sink = t.sink();
+        record(
+            &sink,
+            "dropumi-0f3a9f6a",
+            "Maya's phone",
+            Some("AAAAAAAA"),
+            "10.0.0.5",
+            47321,
+        );
+        assert_eq!(t.list().len(), 1);
+        t.set_own_hint(Some("AAAAAAAA".into()));
+        assert!(t.list().is_empty());
+        let seen = all_events(&m);
+        assert!(
+            seen.iter().any(
+                |e| matches!(e, NodeEvent::PeerLost { instance } if instance == "dropumi-0f3a9f6a")
+            ),
+            "the row is reported lost: {seen:?}"
+        );
     }
 
     #[test]
