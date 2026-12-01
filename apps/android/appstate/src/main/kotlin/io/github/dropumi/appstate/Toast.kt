@@ -27,10 +27,24 @@ data class Toast(
     enum class Action {
         /** "View": dismisses the toast and selects the Transfers tab. */
         OPEN_TRANSFERS,
+
+        /** "Pair again": the other device no longer trusts this one (AppModel.pairAgain()). */
+        PAIR_AGAIN,
     }
+
+    /** A toast with an action the user must choose stays until dismissed. */
+    val staysUntilDismissed: Boolean get() = action == Action.PAIR_AGAIN
 
     companion object {
         private val nextId = AtomicLong()
+
+        /** A paired device refused this one (`not_authorized`): it removed the pairing. */
+        fun pairAgain(name: String): Toast = Toast(
+            Style.FAILURE,
+            "“$name” no longer trusts this device",
+            "Pair again to send. You'll both compare a code.",
+            Action.PAIR_AGAIN,
+        )
 
         /**
          * The toast for an outgoing transfer to [name] that ended with

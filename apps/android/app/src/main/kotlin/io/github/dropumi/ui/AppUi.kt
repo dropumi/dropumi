@@ -48,6 +48,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -452,11 +453,15 @@ private fun BannerHost(state: AppState) {
 private fun ToastHost(state: AppState, router: Router, modifier: Modifier = Modifier) {
     val toast = state.toast ?: return
     val model = LocalModel.current
+    val scope = rememberCoroutineScope()
     val action: (() -> Unit)? = toast.action?.let { action ->
         {
-            model.dismissToast(toast.id)
             when (action) {
-                Toast.Action.OPEN_TRANSFERS -> router.select(Tab.TRANSFERS)
+                Toast.Action.OPEN_TRANSFERS -> {
+                    model.dismissToast(toast.id)
+                    router.select(Tab.TRANSFERS)
+                }
+                Toast.Action.PAIR_AGAIN -> scope.launch { model.pairAgain() }
             }
         }
     }
@@ -464,7 +469,11 @@ private fun ToastHost(state: AppState, router: Router, modifier: Modifier = Modi
         title = toast.title,
         message = toast.message,
         success = toast.style == Toast.Style.SUCCESS,
-        actionLabel = if (toast.action != null) "View" else null,
+        actionLabel = when (toast.action) {
+            Toast.Action.PAIR_AGAIN -> "Pair again"
+            null -> null
+            else -> "View"
+        },
         onAction = action,
         onDismiss = { model.dismissToast(toast.id) },
         modifier = modifier

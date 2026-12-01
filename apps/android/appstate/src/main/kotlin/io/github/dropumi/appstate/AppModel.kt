@@ -44,6 +44,7 @@ import io.github.dropumi.ffi.CodePurpose
 import io.github.dropumi.ffi.Direction
 import io.github.dropumi.ffi.DropumiException
 import io.github.dropumi.ffi.ErrorCode
+import io.github.dropumi.ffi.TransferStatus
 import io.github.dropumi.ffi.FileStatus
 import io.github.dropumi.ffi.IdentityInfo
 import io.github.dropumi.ffi.NearbyPeer
@@ -298,6 +299,21 @@ class AppModel(
     private val held = HashMap<String, Held>()
 
     private class Held(val files: List<OutgoingFile>, val stagedFolders: List<String>)
+
+    /** A refused send to a paired device, kept while its "Pair again" toast shows. */
+    private class PairAgainOffer(
+        val held: Held,
+        val target: SendTarget,
+        val name: String,
+        val fingerprint: String,
+    )
+    private var pairAgainOffer: PairAgainOffer? = null
+
+    /** Where each running send goes (for "Pair again"). */
+    private val sendTargets = HashMap<String, SendTarget>()
+
+    /** Sends started by "Pair again": a second refusal is final. */
+    private val pairAgainSends = HashSet<String>()
 
     /** Calls that start an operation (send, pair, pairing window) and have not returned yet. */
     private var startsUnderWay = 0
@@ -954,6 +970,7 @@ class AppModel(
                     startedAtMs = clock(),
                 )
                 held[record.id] = Held(files, staged.toList())
+                sendTargets[record.id] = target
                 recordId = record.id
                 update { copy(active = listOf(record) + active, draft = emptyList()) }
             }
@@ -1738,6 +1755,7 @@ class AppModel(
     fun dismissToast(id: Long? = null) {
         val current = _state.value.toast ?: return
         if (id != null && current.id != id) return
+        if (current.action == Toast.Action.PAIR_AGAIN) releasePairAgainOffer()
         toastTimer?.cancel()
         toastTimer = null
         update { if (toast?.id == current.id) copy(toast = null) else this }
@@ -1758,7 +1776,7 @@ class AppModel(
         toastTimer?.cancel()
         toastTimer = null
         val toast = _state.value.toast ?: return
-        if (toastsStay) return
+        if (toastsStay || toast.staysUntilDismissed) return
         toastTimer = scope.launch {
             delay(TOAST_MS)
             dismissToast(toast.id)
@@ -2132,9 +2150,24 @@ class AppModel(
         val now = clock()
         val done = record.copy(phase = TransferPhase.Finished(result), finishedAtMs = now)
         record.operation?.let { operations.remove(it) }
-        held.remove(record.id)?.let {
-            release(it.files)
-            deleteFolders(it.stagedFolders)
+        val kept = held.remove(record.id)
+        val target = sendTargets.remove(record.id)
+        val retried = pairAgainSends.remove(record.id)
+        // A paired device refused this send: it no longer trusts this one. Its key
+        // was checked (a paired send pins it before msg3), so the refusal is its own.
+        // Keep the files for "Pair again"; nothing changes until the user taps it.
+        val peer = record.peer
+        val offerPairAgain = record.direction == Direction.OUTGOING && result.status == TransferStatus.FAILED &&
+            result.error == ErrorCode.NOT_AUTHORIZED && !retried && target != null && kept != null &&
+            peer != null && peer.trusted
+        if (offerPairAgain) {
+            releasePairAgainOffer()
+            pairAgainOffer = PairAgainOffer(kept!!, target!!, record.targetName, peer!!.fingerprint)
+        } else {
+            kept?.let {
+                release(it.files)
+                deleteFolders(it.stagedFolders)
+            }
         }
         val label = done.peerLabel
         val stored = done.fileResults.filter { it.savedAs != null }
@@ -2153,7 +2186,12 @@ class AppModel(
             savedSizes = if (stored.all { it.size != null }) stored.mapNotNull { it.size } else emptyList(),
         )
         val paired = record.operation?.let { pairedSends.remove(it) } == true
-        val toast = if (record.direction == Direction.OUTGOING) Toast.forSend(result, record.targetName, paired) else null
+        val toast = when {
+            offerPairAgain -> Toast.pairAgain(record.targetName)
+            record.direction == Direction.OUTGOING -> Toast.forSend(result, record.targetName, paired)
+            else -> null
+        }
+        if (toast != null && !offerPairAgain) releasePairAgainOffer()
         update {
             val remaining = active.filterNot { it.id == record.id }
             copy(
@@ -2387,6 +2425,37 @@ class AppModel(
 
     private fun show(error: Throwable, title: String, action: Banner.Action? = null) = update {
         copy(banner = Banner(Banner.Style.WARNING, title, ErrorCatalog.message(error), action))
+    }
+
+    private fun releasePairAgainOffer() {
+        pairAgainOffer?.held?.let {
+            release(it.files)
+            deleteFolders(it.stagedFolders)
+        }
+        pairAgainOffer = null
+    }
+
+    /**
+     * "Pair again": the other device removed the pairing. Forget it here too,
+     * then send the same files as a pair request (ADR-0015): both people
+     * compare a code, and trust comes back only if both confirm. Runs only on
+     * the user's tap.
+     */
+    suspend fun pairAgain() {
+        val offer = pairAgainOffer ?: return
+        pairAgainOffer = null
+        toastTimer?.cancel()
+        update { copy(toast = null) }
+        deleteFolders(offer.held.stagedFolders)
+        quietly { core.untrust(offer.fingerprint) }
+        refreshTrusted()
+        val kept = _state.value.draft
+        update { copy(draft = offer.held.files) }
+        val before = _state.value.active.map { it.id }.toSet()
+        sendDraft(offer.target, offer.name, pair = true)
+        _state.value.active.firstOrNull { it.id !in before && it.direction == Direction.OUTGOING }
+            ?.let { pairAgainSends += it.id }
+        update { copy(draft = kept + draft) }
     }
 
     /** Deletes the app's own staged copies of [files], off the main thread. */

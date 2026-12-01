@@ -1603,6 +1603,77 @@ class AppModelTest {
 
     private fun FakeCoreClient.sends() = calls.filterIsInstance<FakeCoreClient.Call.Send>()
 
+    // "Pair again": the other device removed the pairing; this one still had it.
+
+    private suspend fun Setup.refusedSend(trusted: Boolean): ULong {
+        draftOneFile()
+        model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya", pair = !trusted)
+        val op = requireNotNull(model.state.value.active.first().operation)
+        model.apply(
+            listOf(
+                NodeEvent.Connected(op, Fixtures.peer(trusted = trusted, alias = if (trusted) "Maya" else null)),
+                NodeEvent.TransferFinished(
+                    op, Direction.OUTGOING,
+                    Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),
+                ),
+            ),
+        )
+        return op
+    }
+
+    @Test
+    fun notAuthorizedFromAPairedDeviceOffersPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        val toast = requireNotNull(s.model.state.value.toast)
+        assertEquals(Toast.Action.PAIR_AGAIN, toast.action)
+        assertEquals("“Maya” no longer trusts this device", toast.title)
+        assertTrue(toast.staysUntilDismissed)
+    }
+
+    @Test
+    fun pairAgainForgetsTheDeviceAndResendsWithPair() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        s.model.pairAgain()
+        advanceUntilIdle()
+        val calls = s.core.calls
+        val untrust = calls.indexOfFirst { it is FakeCoreClient.Call.Untrust }
+        val resend = calls.indexOfLast { it is FakeCoreClient.Call.Send }
+        assertTrue("forget first, then send", untrust in 0 until resend)
+        val send = calls[resend] as FakeCoreClient.Call.Send
+        assertTrue(send.pair)
+        assertFalse(send.allowUnverified)
+        assertEquals("the same files", listOf("x.bin"), send.paths.map { File(it).name })
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun notAuthorizedFromAnUnpairedDeviceKeepsTheCatalogToast() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = false)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
+    @Test
+    fun aSecondRefusalDoesNotOfferPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        s.model.pairAgain()
+        advanceUntilIdle()
+        val op = requireNotNull(s.model.state.value.active.first().operation)
+        s.model.apply(
+            listOf(
+                NodeEvent.Connected(op, Fixtures.peer(trusted = true, alias = "Maya")),
+                NodeEvent.TransferFinished(
+                    op, Direction.OUTGOING,
+                    Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),
+                ),
+            ),
+        )
+        assertEquals("no loop", Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
     /** A device that is not paired is asked to pair; a device that looks like a paired one is not. Never allowUnverified. */
     @Test
     fun sendingToAnUnpairedDeviceAsksToPair() = runTest {
