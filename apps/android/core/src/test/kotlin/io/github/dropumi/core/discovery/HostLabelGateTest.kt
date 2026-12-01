@@ -7,16 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostLabelGateTest {
-    /** Only the observed pair (API 36, module 372038420) advertises; every other device is browse-only. */
+    /** Only the observed pairs (API 36 and 37, module 372038420) advertise; every other device is browse-only. */
     @Test
     fun nsdGateOpensOnlyForTheObservedPair() {
         assertTrue(HostLabelGate.OBSERVED.allows(36, 372_038_420L))
+        assertTrue(HostLabelGate.OBSERVED.allows(37, 372_038_420L))
         for (sdk in 26..40) {
             for (module in listOf(null, 0L, 1L, 350_000_000L, 372_038_419L, 372_038_421L, Long.MAX_VALUE)) {
                 assertFalse("API $sdk module $module", HostLabelGate.OBSERVED.allows(sdk, module))
             }
         }
-        for (sdk in (26..40) - 36) {
+        for (sdk in (26..40) - setOf(36, 37)) {
             assertFalse("API $sdk", HostLabelGate.OBSERVED.allows(sdk, 372_038_420L))
         }
     }
