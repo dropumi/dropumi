@@ -1605,13 +1605,25 @@ class AppModelTest {
 
     // "Pair again": the other device removed the pairing; this one still had it.
 
-    private suspend fun Setup.refusedSend(trusted: Boolean): ULong {
+    /**
+     * As the real core does it: the refusal replaces the responder's Hello, so no
+     * Connected event comes first. [trusted]: this device has Maya paired, and the
+     * nearby row's hint names her (the send pins her key). [twins]: a second paired
+     * device shares the hint, so the send pins nobody.
+     */
+    private suspend fun Setup.refusedSend(trusted: Boolean, twins: Boolean = false): ULong {
+        if (trusted) {
+            core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya")
+            if (twins) core.trustFingerprint("ZYXWVUTS" + "A".repeat(44), "Twin")
+            model.refreshTrusted()
+        }
+        val hintAlias = if (trusted && !twins) "Maya" else null
+        model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya", "dropumi-00000003", hintAlias = hintAlias))))
         draftOneFile()
-        model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya", pair = !trusted)
+        model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya", pair = true)
         val op = requireNotNull(model.state.value.active.first().operation)
         model.apply(
             listOf(
-                NodeEvent.Connected(op, Fixtures.peer(trusted = trusted, alias = if (trusted) "Maya" else null)),
                 NodeEvent.TransferFinished(
                     op, Direction.OUTGOING,
                     Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),
@@ -1656,6 +1668,13 @@ class AppModelTest {
     }
 
     @Test
+    fun aHintNamingTwoPairedDevicesDoesNotOfferPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true, twins = true)
+        assertEquals("the send pinned no key", Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
+    @Test
     fun aSecondRefusalDoesNotOfferPairAgain() = runTest {
         val s = makeModel()
         s.refusedSend(trusted = true)
@@ -1664,7 +1683,6 @@ class AppModelTest {
         val op = requireNotNull(s.model.state.value.active.first().operation)
         s.model.apply(
             listOf(
-                NodeEvent.Connected(op, Fixtures.peer(trusted = true, alias = "Maya")),
                 NodeEvent.TransferFinished(
                     op, Direction.OUTGOING,
                     Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),

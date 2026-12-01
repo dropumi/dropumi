@@ -309,8 +309,11 @@ class AppModel(
     )
     private var pairAgainOffer: PairAgainOffer? = null
 
+    /** Where a running send goes, and the paired device whose full key it pins, if any ([pinnedDevice]). */
+    private class SentTo(val target: SendTarget, val pinned: String?)
+
     /** Where each running send goes (for "Pair again"). */
-    private val sendTargets = HashMap<String, SendTarget>()
+    private val sendTargets = HashMap<String, SentTo>()
 
     /** Sends started by "Pair again": a second refusal is final. */
     private val pairAgainSends = HashSet<String>()
@@ -970,7 +973,7 @@ class AppModel(
                     startedAtMs = clock(),
                 )
                 held[record.id] = Held(files, staged.toList())
-                sendTargets[record.id] = target
+                sendTargets[record.id] = SentTo(target, pinnedDevice(target))
                 recordId = record.id
                 update { copy(active = listOf(record) + active, draft = emptyList()) }
             }
@@ -2146,23 +2149,45 @@ class AppModel(
         .firstNotNullOfOrNull { p -> (p as? Prompt.Offer)?.takeIf { it.transferId == transferId } }
         ?.files?.map { it.name }
 
+    /**
+     * The paired device a send to [target] pins, by the core's rule (`resolve_target`):
+     * a nearby row whose hint names exactly one paired device, or an address pinned to
+     * a paired device's full fingerprint. The handshake checks that key before msg3,
+     * and a plain send stops before msg3 at a key that is not paired, so a refusal of
+     * a pinned send can only come from this device.
+     */
+    private fun pinnedDevice(target: SendTarget): String? {
+        val state = _state.value
+        return when (target) {
+            is SendTarget.Nearby -> {
+                val hint = state.nearby.firstOrNull { it.instance == target.instance }?.fingerprintHint
+                if (hint.isNullOrEmpty()) return null
+                state.trusted.filter { it.fingerprint.startsWith(hint) }.singleOrNull()?.fingerprint
+            }
+            is SendTarget.Address -> {
+                val expect = target.expectFingerprint ?: return null
+                state.trusted.firstOrNull { it.fingerprint == expect }?.fingerprint
+            }
+        }
+    }
+
     private fun finish(record: TransferRecord, result: TransferResult) {
         val now = clock()
         val done = record.copy(phase = TransferPhase.Finished(result), finishedAtMs = now)
         record.operation?.let { operations.remove(it) }
         val kept = held.remove(record.id)
-        val target = sendTargets.remove(record.id)
+        val sentTo = sendTargets.remove(record.id)
         val retried = pairAgainSends.remove(record.id)
-        // A paired device refused this send: it no longer trusts this one. Its key
-        // was checked (a paired send pins it before msg3), so the refusal is its own.
+        // A paired device refused this send: it no longer trusts this one. The send
+        // pinned its key (checked before msg3), so the refusal is its own. The core
+        // reports no peer here: the refusal replaces the responder's Hello.
         // Keep the files for "Pair again"; nothing changes until the user taps it.
-        val peer = record.peer
+        val pinned = sentTo?.pinned
         val offerPairAgain = record.direction == Direction.OUTGOING && result.status == TransferStatus.FAILED &&
-            result.error == ErrorCode.NOT_AUTHORIZED && !retried && target != null && kept != null &&
-            peer != null && peer.trusted
-        if (offerPairAgain) {
+            result.error == ErrorCode.NOT_AUTHORIZED && !retried && kept != null && pinned != null
+        if (offerPairAgain && sentTo != null && kept != null && pinned != null) {
             releasePairAgainOffer()
-            pairAgainOffer = PairAgainOffer(kept!!, target!!, record.targetName, peer!!.fingerprint)
+            pairAgainOffer = PairAgainOffer(kept, sentTo.target, record.targetName, pinned)
         } else {
             kept?.let {
                 release(it.files)
