@@ -184,7 +184,7 @@ Every new dependency is a cost: binary size, build time, audit surface and licen
   - `openssl`, `openssl-sys`, `native-tls` and `ring` are banned.
 - **Prefer** small, maintained, pure-Rust crates with permissive licenses.
 - **Lockfile:** add the crate to `[workspace.dependencies]` in the same change that first uses it. Commit `Cargo.lock`, and use `--locked` everywhere.
-- **Pinned majors:** `getrandom` 0.3 and `sha2` 0.10 follow `snow`. Do not bump them on their own.
+- **Pinned majors:** `getrandom` 0.4 and `sha2` 0.11 follow `snow`. Do not bump them on their own.
 
 ## Licensing of contributions
 

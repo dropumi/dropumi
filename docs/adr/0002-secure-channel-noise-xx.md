@@ -12,6 +12,7 @@
 - `snow` is the established Rust implementation of the Noise Protocol Framework. Its README states that it has not received a formal audit.
 - snow 0.10.0's `std` feature lists `ring/std` without the weak-dependency marker (`ring?/std`; checked in the published `Cargo.toml`), so building with default features compiles `ring` even though the ring resolver is unused. The upstream fix (snow PR #194) is not in a release at the time of writing.
 - RUSTSEC-2024-0011 (GHSA-7g9j-g5jg-3vv3, "unauthenticated nonce increment") affected the stateful transport in snow before 0.9.5.
+- RUSTSEC-2026-0626 (GHSA-hxgq-9wwm-g797): before 0.10.2, a handshake error did not roll back snow's `CipherState`, allowing an unauthenticated DoS and, for a protocol that retries the handshake with chosen inputs, a limited leak of a sealed public key. Dropumi never reuses a handshake state after an error (each step in `crates/protocol/src/handshake.rs` takes it by value), so the leak path does not apply; Dropumi moved to snow 0.10.3.
 
 ## Decision
 
@@ -20,14 +21,14 @@
 **Library and features** (`[workspace.dependencies]`):
 
 ```toml
-snow = { version = "0.10.0", default-features = false, features = [
+snow = { version = "0.10.3", default-features = false, features = [
   "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom",
 ] }
 ```
 
 - Default features are off, so `ring` is not compiled. Checkpoint result: snow 0.10.0 builds and passes every test without default features, so the planned fallback (enable `std` and accept a compiled `ring`) was **not** needed. `ring` does not appear in `Cargo.lock` at all, and `scripts/ci/check-architecture.sh` (job `architecture`) and the `ring` ban in `deny.toml` keep it out (ADR-0010).
-- On every snow upgrade, re-check the feature list; once a release contains PR #194 it can be revisited.
-- `getrandom` 0.3 and `sha2` 0.10 are kept on snow's major versions (ADR-0010).
+- On every snow upgrade, re-check the feature list. snow 0.10.3 (2026-12-02, for RUSTSEC-2026-0626) contains PR #194: its `std` feature now lists `ring?/std`. Default features stay off; `ring` is still not in the graph (`scripts/ci/check-architecture.sh`).
+- `getrandom` 0.4 and `sha2` 0.11 are kept on snow's major versions (ADR-0010); snow 0.10.3 moved to them.
 
 **Handshake** (`crates/protocol/src/handshake.rs`, driven by `crates/application/src/channel/establish.rs`).
 - Messages: msg1 `-> e` (exactly 32 bytes, empty payload), msg2 `<- e, ee, s, es`, msg3 `-> s, se`. Handshake records are at most 512 bytes and payloads at most 256 bytes (ADR-0005).
