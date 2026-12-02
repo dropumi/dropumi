@@ -81,7 +81,7 @@ Before this distinction, a pairing whose trust entry was stored was reported as 
 ### Negative
 
 - The key is a plaintext 0600 file: it is exposed to malware running as the same user, to backups and cloud sync, and to anyone with access to an unencrypted disk.
-- snow 0.10.0 keeps its own copies of the private key in plain `[u8; 32]` fields: its source has no `zeroize` and no `Drop` impl that wipes them (checked in the published crate source). Only Dropumi's own copy is zeroized.
+- snow 0.10 (checked in 0.10.0 and again in 0.10.3) keeps its own copies of the private key in plain `[u8; 32]` fields: its source has no `zeroize` and no `Drop` impl that wipes them (checked in the published crate source). Only Dropumi's own copy is zeroized.
 - Windows ACLs are not checked; only a warning is shown outside LocalAppData.
 - No rotation: a lost or reset key breaks every existing pairing.
 - The 52-character full fingerprint is long to type for manual trust.

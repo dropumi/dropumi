@@ -125,7 +125,7 @@ Rules for coding agents and human contributors working in this repository. Keep 
   - they must pass `cargo deny --locked check`;
   - add them to `[workspace.dependencies]` only in the change that first uses them;
   - `Cargo.lock` is committed, and `--locked` is used everywhere.
-- **Banned:** `openssl`, `openssl-sys`, `native-tls`, `ring`. `getrandom` 0.3 and `sha2` 0.10 follow `snow`.
+- **Banned:** `openssl`, `openssl-sys`, `native-tls`, `ring`. `getrandom` 0.4 and `sha2` 0.11 follow `snow`.
 - **No copied code** from other projects (PairDrop is GPL-3.0; nothing from LocalSend either).
 - **GitHub Actions:**
   - pin actions by full SHA with a version comment;

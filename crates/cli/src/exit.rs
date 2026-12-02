@@ -82,8 +82,7 @@ pub fn for_usecase(e: &UseCaseError) -> u8 {
     }
 }
 
-/// Converts to a process exit code.
-#[must_use]
+/// Converts to a process exit code (`ExitCode` is already `#[must_use]`).
 pub fn exit(code: u8) -> ExitCode {
     ExitCode::from(code)
 }
