@@ -169,7 +169,7 @@ jobs:
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+      matrix: { os: [ubuntu-latest, xcode-27, windows-latest] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -224,7 +224,7 @@ jobs:
       matrix:
         include:
           - { target: aarch64-linux-android, os: ubuntu-latest }
-          - { target: aarch64-apple-ios, os: macos-latest }
+          - { target: aarch64-apple-ios, os: xcode-27 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { TARGET: "${{ matrix.target }}", ANDROID_API: "26" }
@@ -258,7 +258,7 @@ jobs:
   # only"; macOS "Automated test passed" with the runner's macOS version.
   ffi-apple:
     name: ffi (apple)
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -290,7 +290,7 @@ jobs:
   # opt-in interop tests (scripts/apple/interop.sh).
   apple-app:
     name: apple (app)
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       SIMULATOR: iPhone 17
