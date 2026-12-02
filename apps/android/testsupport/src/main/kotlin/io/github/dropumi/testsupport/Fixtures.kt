@@ -71,6 +71,8 @@ object Fixtures {
         cancelledBy = null,
         cancelCause = null,
         error = if (status == TransferStatus.FAILED) ErrorCode.CONNECTION_LOST else null,
+        timeoutPhase = null,
+        attempts = emptyList(),
     )
 
     fun nearby(name: String, instance: String, hintAlias: String? = null): NearbyPeer =
