@@ -90,6 +90,7 @@ final class UIStateTests: XCTestCase {
     /// luminance of its lightest and darkest pixels (98th and 2nd percentiles,
     /// so anti-aliasing and stray pixels do not decide), WCAG 2.x formula.
     /// Nil when the frame cannot be measured.
+    @MainActor
     private static func measuredContrast(of frame: CGRect, in shot: XCUIScreenshot, screen: CGRect) -> Double? {
         guard let image = shot.image.cgImage, !frame.isEmpty, screen.width > 0 else { return nil }
         let scale = CGFloat(image.width) / screen.width

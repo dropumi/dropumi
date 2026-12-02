@@ -345,7 +345,7 @@ public final class AppModel {
     public func shutdown() {
         eventTask?.cancel()
         let core = core
-        Task.detached { core.shutdown() }
+        Self.coreQueue.async { core.shutdown() }
     }
 
     /// Shuts the core down and waits until it has (at most a few seconds).
@@ -816,10 +816,10 @@ public final class AppModel {
 
     public func cancel(_ record: TransferRecord) {
         if let op = record.operation, let handle = operations[op] {
-            Task.detached { handle.cancel() }
+            Self.coreQueue.async { handle.cancel() }
         } else if let id = record.transferId {
             let core = core
-            Task.detached { _ = core.cancelIncoming(id) }
+            Self.coreQueue.async { _ = core.cancelIncoming(id) }
         }
     }
 
@@ -1819,12 +1819,24 @@ public final class AppModel {
 
     /// Runs a core call off the main thread, at the default priority of the
     /// core's own threads (a higher one would wait on lower-priority threads).
+    /// Where core calls run. They are synchronous calls into the Rust core that
+    /// can block (I/O, a held lock), so they never run on Swift's cooperative
+    /// pool: a blocked pool thread starves every other task. Seen as a hang of
+    /// the whole `PairingFlowTests` suite on a 3-core CI runner, and reproduced
+    /// with `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` (a one-thread pool).
+    nonisolated static let coreQueue = DispatchQueue(
+        label: "io.github.dropumi.core-calls", qos: .userInitiated, attributes: .concurrent)
+
     private nonisolated func work<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await Task.detached(priority: .medium) { try body() }.value
+        try await withCheckedThrowingContinuation { continuation in
+            Self.coreQueue.async { continuation.resume(with: Result { try body() }) }
+        }
     }
 
     private nonisolated func work<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await Task.detached(priority: .medium) { body() }.value
+        await withCheckedContinuation { continuation in
+            Self.coreQueue.async { continuation.resume(returning: body()) }
+        }
     }
 
     /// Test hook: the operation handles the model holds.
