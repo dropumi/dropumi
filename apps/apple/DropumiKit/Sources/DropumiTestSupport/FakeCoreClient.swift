@@ -686,7 +686,7 @@ nonisolated public enum Fixtures {
         TransferResult(
             status: status, transferId: transferId, filesStored: status == .completed ? 1 : 0,
             filesFailed: 0, bytes: 10, elapsedMs: 5, rejectCause: nil, cancelledBy: nil, cancelCause: nil,
-            error: status == .failed ? .connectionLost : nil)
+            error: status == .failed ? .connectionLost : nil, timeoutPhase: nil, attempts: [])
     }
 
     public static func nearby(_ name: String, instance: String, hintAlias: String? = nil) -> NearbyPeer {

@@ -116,7 +116,25 @@ public enum ErrorCatalog {
                 ? String(localized: "Cancelled by you")
                 : String(localized: "Cancelled by the other device")
         case .failed:
-            return text(for: result.error ?? .internal).title
+            let title = text(for: result.error ?? .internal).title
+            guard direction == .outgoing, let tried = triedLine(result) else { return title }
+            return "\(title). \(tried)"
+        }
+    }
+
+    /// For a send that ran out of time: the addresses it tried (`TransferResult.attempts`).
+    /// Kept in this device's own history only, so a "No answer" can be explained later.
+    static func triedLine(_ result: TransferResult) -> String? {
+        guard result.error == .timeout, !result.attempts.isEmpty else { return nil }
+        switch result.timeoutPhase {
+        case .connect?:
+            let list = ListFormatter.localizedString(byJoining: result.attempts.map(\.addr))
+            return String(localized: "Tried \(list): no reply.")
+        case .preAuth?, .handshake?:
+            let reached = result.attempts.last(where: { $0.outcome == .connected }) ?? result.attempts[result.attempts.count - 1]
+            return String(localized: "Reached \(reached.addr), but it did not answer in time.")
+        default:
+            return nil
         }
     }
 

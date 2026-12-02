@@ -24,11 +24,12 @@ private func makeModel(suggestion: String? = "Studio Mac") throws -> (AppModel, 
 
 private func result(
     _ status: TransferStatus, stored: UInt32 = 2, failed: UInt32 = 0, cancelledBy: CancelledBy? = nil,
-    error: ErrorCode? = nil
+    error: ErrorCode? = nil, timeoutPhase: TimeoutPhase? = nil, attempts: [DialAttempt] = []
 ) -> TransferResult {
     TransferResult(
         status: status, transferId: "aa", filesStored: stored, filesFailed: failed, bytes: 10, elapsedMs: 5,
-        rejectCause: nil, cancelledBy: cancelledBy, cancelCause: nil, error: error)
+        rejectCause: nil, cancelledBy: cancelledBy, cancelCause: nil, error: error,
+        timeoutPhase: timeoutPhase, attempts: attempts)
 }
 
 @MainActor
@@ -385,5 +386,34 @@ private func result(
         #expect(FileManager.default.fileExists(atPath: staged.path), "kept for Pair again")
         model.dismissToast()
         #expect(!FileManager.default.fileExists(atPath: staged.path))
+    }
+}
+
+/// A send that ran out of time says which addresses it tried (local history only).
+@Suite struct TriedAddressesSummaryTests {
+    private let a = DialAttempt(addr: "192.168.18.195:47321", outcome: .timedOut)
+    private let b = DialAttempt(addr: "192.168.139.3:47321", outcome: .timedOut)
+
+    @Test func timeoutSummaryNamesTheAddressesTried() {
+        let r = result(.failed, error: .timeout, timeoutPhase: .connect, attempts: [a, b])
+        let summary = ErrorCatalog.summary(r, direction: .outgoing)
+        #expect(summary.hasPrefix(ErrorCatalog.text(for: .timeout).title))
+        #expect(summary.contains("192.168.18.195:47321"))
+        #expect(summary.contains("192.168.139.3:47321"))
+        #expect(summary.hasSuffix("no reply."))
+    }
+
+    @Test func handshakeTimeoutSummarySaysItWasReached() {
+        let reached = DialAttempt(addr: "192.168.18.195:47321", outcome: .connected)
+        let r = result(.failed, error: .timeout, timeoutPhase: .handshake, attempts: [reached])
+        #expect(ErrorCatalog.summary(r, direction: .outgoing).hasSuffix(
+            "Reached 192.168.18.195:47321, but it did not answer in time."))
+    }
+
+    @Test func otherFailuresAndIncomingKeepTheCatalogTitle() {
+        let lost = result(.failed, error: .connectionLost, attempts: [a])
+        #expect(ErrorCatalog.summary(lost, direction: .outgoing) == ErrorCatalog.text(for: .connectionLost).title)
+        let incoming = result(.failed, error: .timeout, timeoutPhase: .connect, attempts: [a])
+        #expect(ErrorCatalog.summary(incoming, direction: .incoming) == ErrorCatalog.text(for: .timeout).title)
     }
 }
