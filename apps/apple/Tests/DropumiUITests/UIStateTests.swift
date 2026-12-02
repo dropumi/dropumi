@@ -25,6 +25,12 @@ final class UIStateTests: XCTestCase {
         let navBar = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame
             : statusBar.exists ? statusBar.frame : .null
         let topBars = navBar.isNull ? CGRect.null : CGRect(x: 0, y: 0, width: navBar.maxX, height: navBar.maxY)
+        // The screen as the audit reports it, taken at the first contrast
+        // report (a scroll before the audit may still be settling), to
+        // measure a reported contrast failure against what is drawn (below).
+        var shot: XCUIScreenshot?
+        let screen = app.frame
+        var remeasured: [String] = []
         try app.performAccessibilityAudit { issue in
             // Scrolling content passes under the translucent tab bar; its
             // contrast there is the system bar's, not the app's.
@@ -43,13 +49,79 @@ final class UIStateTests: XCTestCase {
                element.frame.intersection(topBars).height > 1 {
                 return true
             }
+            // On iOS 27.2.1 the audit reports contrast failures for text whose
+            // colours measure about 15:1 (the pairing screen's headings, step
+            // numbers and address line; the same code passed on iOS 27.0.1, and
+            // the 2026-10-26 code fails the same way on 27.2.1, in light and
+            // dark appearance). So a reported contrast failure is measured from
+            // the screen: it still fails below WCAG's 4.5:1.
+            if issue.auditType == .contrast, let element = issue.element,
+               let ratio = Self.measuredContrast(
+                   of: element.frame, in: shot ?? { let s = XCUIScreen.main.screenshot(); shot = s; return s }(),
+                   screen: screen),
+               ratio >= 4.5 {
+                remeasured.append("'\(element.label)' measured \(String(format: "%.1f", ratio)):1")
+                return true
+            }
+            // The system search field (`.searchable`, drawn by the system in the
+            // navigation bar) is reported as clipped on iOS 27.2.1; its text is
+            // the system's, not the app's.
+            if issue.auditType == .textClipped, let element = issue.element,
+               element.elementType == .searchField, element.frame.intersection(topBars).height > 1 {
+                return true
+            }
+            let measured = issue.auditType == .contrast
+                ? issue.element.flatMap { e in shot.flatMap { Self.measuredContrast(of: e.frame, in: $0, screen: screen) } }
+                : nil
             let element = issue.element.map {
                 "\($0.elementType.rawValue) '\($0.label)' id='\($0.identifier)' frame=\($0.frame)"
+                    + (measured.map { String(format: " measured=%.1f:1", $0) } ?? "")
             } ?? "? \(issue.detailedDescription)"
             issues.append("\(issue.compactDescription) [type \(issue.auditType.rawValue)]: \(element) topBars=\(topBars)")
             return true
         }
+        if !remeasured.isEmpty {
+            print("Contrast re-measured (audit report not confirmed): " + remeasured.joined(separator: "; "))
+        }
         XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"), file: file, line: line)
+    }
+
+    /// The contrast of what is drawn in `frame` (points): the relative
+    /// luminance of its lightest and darkest pixels (98th and 2nd percentiles,
+    /// so anti-aliasing and stray pixels do not decide), WCAG 2.x formula.
+    /// Nil when the frame cannot be measured.
+    private static func measuredContrast(of frame: CGRect, in shot: XCUIScreenshot, screen: CGRect) -> Double? {
+        guard let image = shot.image.cgImage, !frame.isEmpty, screen.width > 0 else { return nil }
+        let scale = CGFloat(image.width) / screen.width
+        let rect = CGRect(x: frame.minX * scale, y: frame.minY * scale,
+                          width: frame.width * scale, height: frame.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !rect.isEmpty, let crop = image.cropping(to: rect),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = crop.width, height = crop.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn, width * height > 10 else { return nil }
+        func linear(_ c: UInt8) -> Double {
+            let v = Double(c) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        var luminance: [Double] = []
+        luminance.reserveCapacity(width * height)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            luminance.append(0.2126 * linear(pixels[i]) + 0.7152 * linear(pixels[i + 1]) + 0.0722 * linear(pixels[i + 2]))
+        }
+        luminance.sort()
+        let darkest = luminance[luminance.count * 2 / 100]
+        let lightest = luminance[min(luminance.count - 1, luminance.count * 98 / 100)]
+        return (lightest + 0.05) / (darkest + 0.05)
     }
 
     @MainActor
