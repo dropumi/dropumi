@@ -66,7 +66,7 @@ A crate counts once per license in its expression. `BSD-2-Clause`, `BSL-1.0` and
 
 **Dependabot.** Ecosystems `cargo` and `github-actions`, weekly on Monday 05:00 UTC, grouped updates, a 7-day cooldown (14 days for cargo semver-major updates), at most 5 open cargo PRs, Conventional Commit prefixes `chore` and `ci`. The actionlint image digest is updated by hand, following `docs/development.md`.
 
-**Required status checks.** Added to the `main` ruleset by a maintainer **only after** they are green on the first pull request, with names exactly matching the jobs: `fmt`, `clippy`, `docs`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `msrv`, `architecture`, `build (aarch64-linux-android)`, `build (aarch64-apple-ios)`, `cargo-deny (advisories)`, `cargo-deny (bans licenses sources)`, `zizmor`, `actionlint`, `CodeQL (actions)`, `CodeQL (rust)`. `mdns-e2e (experimental)` and `scheduled advisories` are never required.
+**Required status checks.** Added to the `main` ruleset by a maintainer **only after** they are green on the first pull request, with names exactly matching the jobs: `fmt`, `clippy`, `docs`, `test (ubuntu-latest)`, `test (xcode-27)`, `test (windows-latest)`, `msrv`, `architecture`, `build (aarch64-linux-android)`, `build (aarch64-apple-ios)`, `cargo-deny (advisories)`, `cargo-deny (bans licenses sources)`, `zizmor`, `actionlint`, `CodeQL (actions)`, `CodeQL (rust)`. `mdns-e2e (experimental)` and `scheduled advisories` are never required.
 
 **Releases.** A future release workflow is separate from PR CI and is the only place signing secrets may exist.
 

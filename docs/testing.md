@@ -209,7 +209,7 @@ local run"). No platform is ever labelled "supported".
 | macOS 27 arm64, same machine | Scripted terminal-mode smoke test (pseudo-terminals; the script is not in the repository) | Automated test passed (scripted terminal-mode run, loopback, local run) |
 | Linux aarch64, Debian 12 container (root), same machine | The same scripted terminal-mode smoke test and the stray-input check | Automated test passed (scripted terminal-mode run, loopback, local run) |
 | Ubuntu 24.04 x64 (GitHub runner `ubuntu-latest`) | `test (ubuntu-latest)` | Not tested (pending CI) |
-| macOS 26 arm64 (GitHub runner `macos-latest`) | `test (macos-latest)` | Not tested (pending CI) |
+| macOS 27 arm64 (GitHub runner `xcode-27`, the hosted Xcode 27 image) | `test (xcode-27)` | Not tested (pending CI) |
 | Windows Server 2025 x64 (GitHub runner `windows-latest`) | `test (windows-latest)` | Not tested (pending CI) |
 | Windows x86_64 (`x86_64-pc-windows-gnu`, cross-compiled with MinGW in the Linux container) | `cargo clippy --all-targets -D warnings` (both feature sets) and `cargo build --all-targets --all-features` (compiled and linked); nothing run | Build verified only (cross-compiled and linked; not run) |
 | MSRV 1.89 (GitHub runner `ubuntu-latest`) | `msrv`: `cargo check` (the same check passed locally with `cargo +1.89.0` on the maintainer machine) | Not tested (pending CI) |
@@ -222,7 +222,7 @@ local run"). No platform is ever labelled "supported".
 | iOS device and iOS simulator (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) | `DropumiFFI.xcframework` slices built with `scripts/ffi/build-apple.sh` (dev and release) | Build verified only (FFI library; no app, not run) |
 | Android arm64-v8a | `libdropumi_ffi.so` built with `scripts/ffi/build-android.sh` (NDK 27.1, API 26); `scripts/ffi/check-16k.sh` passed (all 4 LOAD segments aligned to 0x4000) | Build verified only (FFI library; no app, not run) |
 | Android x86_64 | Not built locally; CI job `ffi (android)` | Not tested (pending CI) |
-| `ffi (apple)`, `ffi (android)` (GitHub runners `macos-latest`, `ubuntu-latest`) | The CI jobs above | Not tested (pending CI) |
+| `ffi (apple)`, `ffi (android)` (GitHub runners `xcode-27`, `ubuntu-latest`) | The CI jobs above | Not tested (pending CI) |
 | Real multi-device Wi-Fi: iPhone 15 (iOS 27.0.1) and a Mac (macOS 27.0.1 arm64) on one network | The app's core on the iPhone against the CLI on the Mac, `apple_ios_device_*` (5) | Automated test passed (iPhone 15 and Mac over Wi-Fi, local run, 2026-10-18); the manual device matrix is Not tested |
 | iOS 27.0 simulator (iPhone 17), Xcode 27.0, same machine | Apple app: hosted tests (5), UI state tests (9, 4 with the accessibility audit), interop with the CLI (3) | Automated test passed (iOS simulator, loopback, local run); UI state tests use the fake core |
 | iOS 27.0 simulator (iPad Air 11-inch (M4)) | Apple app launched on the fake core; the wide two-column Nearby layout checked by screenshot | Manual simulator check only (no automated iPad tests) |
@@ -232,7 +232,7 @@ local run"). No platform is ever labelled "supported".
 | iPhone 15 (iPhone15,4), iOS 27.0.1, Xcode 27.1 | Apple app: hosted tests (6), UI state tests (15, with the accessibility audit) | Automated test passed (real iPhone, local run, 2026-10-18); UI state tests use the fake core |
 | iPhone 15, iPad Air (5th generation), the Mac on a LAN | Device matrix | Not tested (run 2026-10-18-01 recorded automated tests only) |
 | Android app | Milestone 2c | Not tested (no app yet) |
-| GitHub runner `macos-latest`, job `apple (app)` | Package tests, iOS simulator app tests, unsigned macOS build | Not tested (pending CI; needs Xcode 27, gate G5) |
+| GitHub runner `xcode-27`, job `apple (app)` | Package tests, iOS simulator app tests, unsigned macOS build | Not tested (pending CI; needs Xcode 27, gate G5) |
 | Browser companion | Proposal and research prototype only ([ADR-0011](adr/0011-browser-companion.md)) | Not tested |
 
 Other local checks on the same machine: `cargo +1.89.0 check --workspace --all-targets --all-features --locked`
@@ -246,7 +246,7 @@ for `dropumi-infra` on `aarch64-linux-android` was clean; in the Linux container
 shellcheck). The macOS checks ran on the final code; the container checks ran on code that differs from it only in one
 comment line of `crates/cli/Cargo.toml`.
 
-**Runner images.** `ubuntu-latest`, `macos-latest` and `windows-latest` are moving labels; the versions above are the
+**Runner images.** `ubuntu-latest` and `windows-latest` are moving labels, and `xcode-27` is GitHub's hosted Xcode 27 image (macOS jobs moved to it on 2026-12-03: `macos-latest` had no Xcode 27 and often no free runner); the versions above are the
 images they are expected to map to. After CI runs, record the image name and version from each job log here, and only
 for green jobs.
 
