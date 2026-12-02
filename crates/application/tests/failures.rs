@@ -380,6 +380,74 @@ async fn connect_tries_candidates_in_rank_order() {
     assert_eq!(err, TransferError::ConnectionLost);
 }
 
+/// Each candidate that fails says how: a send that ends "No answer" can then
+/// show which addresses it tried (local history only).
+#[tokio::test]
+async fn dial_reports_each_failed_candidate() {
+    use dropumi_application::error::TransportError;
+    use dropumi_application::ports::Connector;
+
+    struct Mixed(FakeConnector);
+    impl Connector for Mixed {
+        type Stream = <FakeConnector as Connector>::Stream;
+        async fn connect(
+            &self,
+            addr: std::net::SocketAddr,
+            t: Duration,
+        ) -> Result<Self::Stream, TransportError> {
+            if addr.port() == 9501 {
+                return Err(TransportError::Timeout);
+            }
+            self.0.connect(addr, t).await
+        }
+        async fn resolve(
+            &self,
+            host: &str,
+            port: u16,
+        ) -> Result<Vec<std::net::SocketAddr>, TransportError> {
+            self.0.resolve(host, port).await
+        }
+    }
+
+    let net = Net::new();
+    let _listener = net.listen(addr(9503));
+    let (sink, mut erx) = events();
+    let candidates = vec![
+        ConnectionCandidate::manual(addr(9501)),
+        ConnectionCandidate::manual(addr(9502)),
+        ConnectionCandidate::manual(addr(9503)),
+    ];
+    let (_stream, at) = dial(
+        &Mixed(net.connector()),
+        &candidates,
+        Duration::from_secs(1),
+        &sink,
+    )
+    .await
+    .unwrap();
+    assert_eq!(at, addr(9503));
+    let seen: Vec<String> = drain(&mut erx)
+        .into_iter()
+        .filter_map(|e| match e {
+            AppEvent::Connecting { addr } => Some(format!("connecting {}", addr.port())),
+            AppEvent::DialFailed { addr, timed_out } => {
+                Some(format!("failed {} timed_out={timed_out}", addr.port()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            "connecting 9501",
+            "failed 9501 timed_out=true",
+            "connecting 9502",
+            "failed 9502 timed_out=false",
+            "connecting 9503",
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn offer_deadline_is_absolute() {
     use dropumi_application::channel::{InitiateParams, initiate};

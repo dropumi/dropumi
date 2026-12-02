@@ -451,6 +451,12 @@ impl Output {
             AppEvent::Connecting { addr } => {
                 self.event("connecting", json!({ "addr": addr.to_string() }));
             }
+            AppEvent::DialFailed { addr, timed_out } => {
+                self.event(
+                    "dial_failed",
+                    json!({ "addr": addr.to_string(), "timed_out": timed_out }),
+                );
+            }
             AppEvent::Connected { peer, handshake_us } => {
                 self.event(
                     "connected",

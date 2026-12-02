@@ -303,6 +303,7 @@ With `--json`, every stdout line is one JSON object:
 | `discovery_unavailable` | `receive`, `pair --listen` | `reason`. Manual addresses still work. |
 | `peer_found` | `discover` | `instance`, `name`, `fp_hint` (or `null`), `addrs`, `port`, `versions` |
 | `connecting` | `send`, `pair --to` | `addr` (one per candidate tried) |
+| `dial_failed` | `send`, `pair --to` | `addr`, `timed_out` (`true`: no answer in time; `false`: refused or unreachable). One per candidate that failed; the next candidate is tried. |
 | `connected` | all session commands | `peer`, `handshake_us` (preamble to end of the Hello exchange), `handshake_ms` (`handshake_us / 1000`, rounded down) |
 | `sas` | `pair`, `send`, `receive` (once per authenticated session; `receive` emits it before the offer) | `code` (6 digits as a string), `peer`. Human output: `Session code: NNN NNN` on stdout for a trusted peer, a `Verification code` notice on stderr for an unverified one. A confirmation is asked only when pairing, for `send --allow-unverified` to an untrusted receiver and for `send --pair` to an untrusted receiver; `receive` shows the code again in the prompt for an unverified sender. |
 | `offer_sent` | `send` | `transfer_id`, `peer`, `files` (count), `total_bytes` |
