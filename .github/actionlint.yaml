@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+# Runner labels actionlint does not know yet. `xcode-27` is GitHub's hosted
+# image with Xcode 27 (generally available; actions/runner-images#15397). It is
+# not a self-hosted runner; actionlint only takes extra labels under this key.
+self-hosted-runner:
+  labels:
+    - xcode-27

@@ -147,7 +147,7 @@ cargo deny --locked check                                                       
 
 | Job | What it does |
 |---|---|
-| `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)` | The full test suite on each OS |
+| `test (ubuntu-latest)`, `test (xcode-27)`, `test (windows-latest)` | The full test suite on each OS |
 | `build (aarch64-linux-android)`, `build (aarch64-apple-ios)` | Builds the core library crates only (`--exclude dropumi-cli --exclude dropumi-ffi --exclude dropumi-ffi-bindgen --no-default-features`). Nothing is linked into an app or run. |
 | `ffi (apple)` | macOS: the committed bindings are up to date, the XCFramework builds (iOS device, iOS simulator, macOS), and `swift test` runs the Swift binding tests. Not required. |
 | `apple (app)` | macOS with Xcode 27 (the job fails without it): the XCFramework builds (iOS simulator, macOS), `swift test` runs the `DropumiKit` package tests, xcodegen generates the Xcode project, the app's hosted tests and UI state tests (fake core) run on an iPhone 17 simulator, and the macOS app builds unsigned. The macOS UI tests and the opt-in interop tests do not run here. Not required. |
