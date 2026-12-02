@@ -279,6 +279,9 @@ jobs:
       - name: Build DropumiFFI.xcframework (iOS device, iOS simulator, macOS)
         run: bash scripts/ffi/build-apple.sh --profile dev --slices all
       - name: Swift binding tests (macOS slice)
+        # A one-thread cooperative pool: a test or core call that blocks a pool
+        # thread then hangs every time, not only on a slow runner (AppModel.coreQueue).
+        env: { LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1" }
         run: swift test --package-path apps/apple/DropumiKit
 
   # The Apple apps (ADR-0012): the package tests, the app's hosted tests and the
@@ -325,6 +328,9 @@ jobs:
       - name: Build DropumiFFI.xcframework (iOS simulator, macOS)
         run: bash scripts/ffi/build-apple.sh --profile dev --slices ci
       - name: Package tests (macOS)
+        # A one-thread cooperative pool: a test or core call that blocks a pool
+        # thread then hangs every time, not only on a slow runner (AppModel.coreQueue).
+        env: { LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1" }
         run: swift test --package-path apps/apple/DropumiKit
       - name: Generate the Xcode project
         run: cd apps/apple && xcodegen generate
