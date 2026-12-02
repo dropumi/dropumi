@@ -391,23 +391,23 @@ private func result(
 
 /// A send that ran out of time says which addresses it tried (local history only).
 @Suite struct TriedAddressesSummaryTests {
-    private let a = DialAttempt(addr: "192.168.18.195:47321", outcome: .timedOut)
-    private let b = DialAttempt(addr: "192.168.139.3:47321", outcome: .timedOut)
+    private let a = DialAttempt(addr: "192.0.2.10:47321", outcome: .timedOut)
+    private let b = DialAttempt(addr: "198.51.100.7:47321", outcome: .timedOut)
 
     @Test func timeoutSummaryNamesTheAddressesTried() {
         let r = result(.failed, error: .timeout, timeoutPhase: .connect, attempts: [a, b])
         let summary = ErrorCatalog.summary(r, direction: .outgoing)
         #expect(summary.hasPrefix(ErrorCatalog.text(for: .timeout).title))
-        #expect(summary.contains("192.168.18.195:47321"))
-        #expect(summary.contains("192.168.139.3:47321"))
+        #expect(summary.contains("192.0.2.10:47321"))
+        #expect(summary.contains("198.51.100.7:47321"))
         #expect(summary.hasSuffix("no reply."))
     }
 
     @Test func handshakeTimeoutSummarySaysItWasReached() {
-        let reached = DialAttempt(addr: "192.168.18.195:47321", outcome: .connected)
+        let reached = DialAttempt(addr: "192.0.2.10:47321", outcome: .connected)
         let r = result(.failed, error: .timeout, timeoutPhase: .handshake, attempts: [reached])
         #expect(ErrorCatalog.summary(r, direction: .outgoing).hasSuffix(
-            "Reached 192.168.18.195:47321, but it did not answer in time."))
+            "Reached 192.0.2.10:47321, but it did not answer in time."))
     }
 
     @Test func otherFailuresAndIncomingKeepTheCatalogTitle() {
