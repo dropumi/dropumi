@@ -117,6 +117,16 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
   device here and resends the same files as a pair request, so both people compare a code. Nothing happens without
   the tap. Tests: `PairAgainTests` (Swift) and `AppModelTest` (Android).
 
+- **A send that ends "No answer" now says what it tried.** The core reports each address that failed (`dial_failed`
+  in the CLI's JSON output), and `TransferResult` carries the addresses tried (`attempts`) and where a timeout happened
+  (`timeout_phase`). The apps add one line to that transfer's history entry, for example "No answer. Tried
+  192.168.18.195:47321 and 192.168.139.3:47321: no reply." The addresses stay in this device's own history: never in
+  logs and never sent to a peer. Prompted by a Galaxy whose sends timed out for 15 minutes while it could still
+  receive; the cause could not be confirmed without this. Tests: `dial_reports_each_failed_candidate`,
+  `ffi refused_send_lists_the_address_it_tried`, `ffi handshake_timeout_reports_the_phase`,
+  `ffi completed_send_records_the_connected_address`, `TriedAddressesSummaryTests` (Swift),
+  `TriedAddressesSummaryTest` (Android).
+
 - **A device no longer lists itself after the app restarts** (seen on a Galaxy, Android 17: for a moment after a
   relaunch, the killed process's record was still reported under a name the new process never knew). The facade also
   filters every record carrying this device's own `fp` hint; a display filter only, since the key is checked on every
