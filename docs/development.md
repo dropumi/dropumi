@@ -47,7 +47,7 @@ Every job of [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and the c
 | `fmt` | `cargo fmt --all --check`, then the SPDX check below |
 | `clippy` | `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` and `cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings` |
 | `docs` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked` |
-| `test (ubuntu-latest / macos-latest / windows-latest)` | `cargo test --workspace --all-features --locked` |
+| `test (ubuntu-latest / xcode-27 / windows-latest)` | `cargo test --workspace --all-features --locked` |
 | `msrv` | `cargo +1.89.0 check --workspace --all-targets --all-features --locked` |
 | `architecture` | `bash scripts/ci/check-architecture.sh` |
 | `build (aarch64-linux-android)`, `build (aarch64-apple-ios)` | See [cross builds](#cross-builds-android-and-ios) |

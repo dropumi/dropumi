@@ -142,7 +142,7 @@ cargo deny --locked check                                                       
 
 | Job | What it does |
 |---|---|
-| `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)` | The full test suite on each OS |
+| `test (ubuntu-latest)`, `test (xcode-27)`, `test (windows-latest)` | The full test suite on each OS |
 | `build (aarch64-linux-android)`, `build (aarch64-apple-ios)` | Builds the core library crates only (`--exclude dropumi-cli --no-default-features`). Nothing is linked into an app or run. |
 | `cargo-deny (advisories)`, `cargo-deny (bans licenses sources)` | The cargo-deny checks, split into two jobs |
 | `zizmor`, `actionlint` | Workflow security and syntax checks (locally: `zizmor --offline .github/`; actionlint runs from a pinned Docker image) |

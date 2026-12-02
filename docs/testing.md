@@ -163,7 +163,7 @@ local run"). No platform is ever labelled "supported".
 | macOS 27 arm64, same machine | Scripted terminal-mode smoke test (pseudo-terminals; the script is not in the repository) | Automated test passed (scripted terminal-mode run, loopback, local run) |
 | Linux aarch64, Debian 12 container (root), same machine | The same scripted terminal-mode smoke test and the stray-input check | Automated test passed (scripted terminal-mode run, loopback, local run) |
 | Ubuntu 24.04 x64 (GitHub runner `ubuntu-latest`) | `test (ubuntu-latest)` | Not tested (pending CI) |
-| macOS 26 arm64 (GitHub runner `macos-latest`) | `test (macos-latest)` | Not tested (pending CI) |
+| macOS 27 arm64 (GitHub runner `xcode-27`, the hosted Xcode 27 image) | `test (xcode-27)` | Not tested (pending CI) |
 | Windows Server 2025 x64 (GitHub runner `windows-latest`) | `test (windows-latest)` | Not tested (pending CI) |
 | Windows x86_64 (`x86_64-pc-windows-gnu`, cross-compiled with MinGW in the Linux container) | `cargo clippy --all-targets -D warnings` (both feature sets) and `cargo build --all-targets --all-features` (compiled and linked); nothing run | Build verified only (cross-compiled and linked; not run) |
 | MSRV 1.89 (GitHub runner `ubuntu-latest`) | `msrv`: `cargo check` (the same check passed locally with `cargo +1.89.0` on the maintainer machine) | Not tested (pending CI) |
@@ -184,7 +184,7 @@ for `dropumi-infra` on `aarch64-linux-android` was clean; in the Linux container
 shellcheck). The macOS checks ran on the final code; the container checks ran on code that differs from it only in one
 comment line of `crates/cli/Cargo.toml`.
 
-**Runner images.** `ubuntu-latest`, `macos-latest` and `windows-latest` are moving labels; the versions above are the
+**Runner images.** `ubuntu-latest` and `windows-latest` are moving labels, and `xcode-27` is GitHub's hosted Xcode 27 image (macOS jobs moved to it on 2026-12-03: `macos-latest` had no Xcode 27 and often no free runner); the versions above are the
 images they are expected to map to. After CI runs, record the image name and version from each job log here, and only
 for green jobs.
 
