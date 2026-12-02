@@ -20,18 +20,18 @@ Every direct dependency of the workspace, its license and why it is there. Polic
 | `clap` | 4.6.7 | MIT OR Apache-2.0 | cli (`default-features = false`; `std`, `derive`, `help`, `usage`, `error-context`, `env`) | Argument parsing, help text and environment-variable fallbacks. The default `color` and `suggestions` features are not enabled. |
 | `data-encoding` | 2.11.1 | MIT | domain | RFC 4648 base32 for fingerprints, hex for keys and transfer ids. Small, no dependencies. |
 | `dirs` | 7.0.0 | MIT OR Apache-2.0 | infra | The OS local configuration directory and the Downloads folder. Brings in `dirs-sys` and `option-ext` (MPL-2.0). |
-| `getrandom` | 0.3.4 | MIT OR Apache-2.0 | protocol | OS randomness for static keys, SAS nonces and transfer ids. Major version pinned to the one `snow` uses ([pinned majors](#pinned-majors)). |
+| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | protocol | OS randomness for static keys, SAS nonces and transfer ids. Major version pinned to the one `snow` uses ([pinned majors](#pinned-majors)). |
 | `mdns-sd` | 0.21.5 | Apache-2.0 OR MIT | infra (optional, feature `mdns`; `default-features = false`; `async`) | mDNS/DNS-SD advertising and browsing in pure Rust. Optional so that mobile builds and `--no-default-features` builds leave it out. Runs its own daemon thread. |
 | `minicbor` | 2.3.0 | BlueOak-1.0.0 | protocol (`default-features = false`; `alloc`) | CBOR encoding and low-level decoding under Dropumi's hand-written strict decoder (definite lengths, ascending keys, depth and entry limits). |
 | `proptest` | 1.12.0 | MIT OR Apache-2.0 | domain (dev), protocol (dev), infra (dev), cli (dev) | Property tests for the filename and device-name sanitizers, the terminal sanitizer, fingerprint and target parsing, the mDNS TXT parser, the CBOR codec and the session machines. Not in any shipped binary. |
-| `rustix` | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | infra (Unix targets only; `default-features = false`; `std`, `process`, `fs`), cli (Unix targets only; adds `termios`) | Effective user id for the config ownership checks, errno values for the exFAT/vfat finalization fallback, the config lock on Android (`flock`, because std's `File::lock` is not implemented there), and, in the CLI, flushing pending terminal input before each prompt (`tcflush`), without `unsafe` code in Dropumi. Already in the graph through `tempfile`, which enables `fs` too. |
+| `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | infra (Unix targets only; `default-features = false`; `std`, `process`, `fs`), cli (Unix targets only; adds `termios`) | Effective user id for the config ownership checks, errno values for the exFAT/vfat finalization fallback, the config lock on Android (`flock`, because std's `File::lock` is not implemented there), and, in the CLI, flushing pending terminal input before each prompt (`tcflush`), without `unsafe` code in Dropumi. Already in the graph through `tempfile`, which enables `fs` too. |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 | infra (`derive`) | (De)serializing `device.json` and `trusted_devices.json`. |
 | `serde_json` | 1.0.154 | MIT OR Apache-2.0 | infra; cli | JSON configuration files (infra); NDJSON events and control commands (cli). The e2e harness parses NDJSON with it. |
-| `sha2` | 0.10.9 | MIT OR Apache-2.0 | protocol; cli (dev), ffi (dev) | SHA-256 for the fingerprint, the SAS commitment and the SAS, each with a `dropumi/v1/...` domain-separation label. The e2e tests use it as an independent file hash. Major version pinned to `snow`'s. |
-| `snow` | 0.10.0 | Apache-2.0 OR MIT | protocol (`default-features = false`; `use-curve25519`, `use-chacha20poly1305`, `use-sha2`, `use-getrandom`) | The Noise protocol framework (`Noise_XX_25519_ChaChaPoly_SHA256`). Built with pure-Rust backends only, so `ring` is not in the graph ([ADR-0002](adr/0002-secure-channel-noise-xx.md)). |
+| `sha2` | 0.11.3 | MIT OR Apache-2.0 | protocol; cli (dev), ffi (dev) | SHA-256 for the fingerprint, the SAS commitment and the SAS, each with a `dropumi/v1/...` domain-separation label. The e2e tests use it as an independent file hash. Major version pinned to `snow`'s. |
+| `snow` | 0.10.3 | Apache-2.0 OR MIT | protocol (`default-features = false`; `use-curve25519`, `use-chacha20poly1305`, `use-sha2`, `use-getrandom`) | The Noise protocol framework (`Noise_XX_25519_ChaChaPoly_SHA256`). Built with pure-Rust backends only, so `ring` is not in the graph ([ADR-0002](adr/0002-secure-channel-noise-xx.md)). |
 | `tempfile` | 3.27.0 | MIT OR Apache-2.0 | infra; cli (dev), ffi (dev) | `create_new` temporary files in the receive directory, `persist_noclobber` (atomic rename that never overwrites), atomic configuration writes. Temporary directories in the e2e and facade tests. |
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | domain, protocol, application, infra, ffi | Error enums. The project uses `thiserror` only (no `anyhow`). |
-| `tokio` | 1.53.2 | MIT | application (`io-util`, `macros`, `rt`, `sync`, `time`; dev adds `test-util`); infra (`fs`, `io-util`, `net`, `rt`, `sync`, `time`; dev adds `macros`); cli (`io-util`, `macros`, `rt`, `signal`, `sync`, `time`); ffi (`io-util`, `macros`, `net`, `rt`, `sync`, `time`; dev adds `test-util`). `default-features = false` everywhere. | Async runtime (`current_thread`), TCP, file I/O, timers, channels, Ctrl-C handling. `test-util` gives the paused clock for timeout tests. |
+| `tokio` | 1.54.1 | MIT | application (`io-util`, `macros`, `rt`, `sync`, `time`; dev adds `test-util`); infra (`fs`, `io-util`, `net`, `rt`, `sync`, `time`; dev adds `macros`); cli (`io-util`, `macros`, `rt`, `signal`, `sync`, `time`); ffi (`io-util`, `macros`, `net`, `rt`, `sync`, `time`; dev adds `test-util`). `default-features = false` everywhere. | Async runtime (`current_thread`), TCP, file I/O, timers, channels, Ctrl-C handling. `test-util` gives the paused clock for timeout tests. |
 | `tokio-util` | 0.7.20 | MIT | application, cli, ffi (`default-features = false`) | `CancellationToken` for cancelling transfers and stopping commands. |
 | `tracing` | 0.1.44 | MIT | application, infra, cli, ffi | Structured logs (stderr only). |
 | `tracing-subscriber` | 0.3.23 | MIT | cli (`default-features = false`; `fmt`, `std`) | Log formatting to stderr, `-v`/`-q` levels and the `DROPUMI_LOG` filter. |
@@ -57,7 +57,7 @@ much of the growth since milestone 1. A crate offered under several licenses is 
 | Apache-2.0 | 99 | |
 | MPL-2.0 | 16 | The 7 workspace crates, `option-ext` 0.2.0 (via `dirs` -> `dirs-sys`) and the 8 `uniffi` crates (`uniffi`, `uniffi_core`, `uniffi_macros`, `uniffi_meta`, `uniffi_pipeline`, `uniffi_internal_macros`, `uniffi_bindgen`, `uniffi_udl`) |
 | Apache-2.0 WITH LLVM-exception | 3 | `blake3`, `rustix`, `linux-raw-sys` (each also offered under other licenses) |
-| BSD-3-Clause | 3 | `curve25519-dalek` 4.1.3 and `subtle` 2.6.1 (via `snow`), `if-addrs` 0.15.0 (via `mdns-sd`, MIT OR BSD-3-Clause) |
+| BSD-3-Clause | 3 | `curve25519-dalek` 5.1.0 and `subtle` 2.6.1 (via `snow`), `if-addrs` 0.15.0 (via `mdns-sd`, MIT OR BSD-3-Clause) |
 | CC0-1.0 | 2 | `blake3`, `constant_time_eq` (alternatives) |
 | BlueOak-1.0.0 | 1 | `minicbor` 2.3.0 (only license) |
 | MIT-0 | 1 | `constant_time_eq` (alternative) |
@@ -70,25 +70,23 @@ All of these are on the `deny.toml` allow-list. `cargo deny --locked check` pass
 
 ## Duplicate versions
 
-`multiple-versions = "warn"` in `deny.toml`. The local run reported three duplicates. Their origin, from
+`multiple-versions = "warn"` in `deny.toml`. The local run (2026-12-02, after snow 0.10.3) reported one duplicate. Their origin, from
 `Cargo.lock`:
 
 | Crate | Versions | Where each comes from | In the shipped binary? |
 |---|---|---|---|
-| `cpufeatures` | 0.2.17, 0.3.1 | 0.2.17: `snow`'s RustCrypto stack (`chacha20` 0.9, `poly1305` 0.8, `curve25519-dalek` 4.1, `sha2` 0.10). 0.3.1: `blake3` 1.8.7, and `proptest`'s `chacha20` 0.10 (dev only). | Both (runtime CPU feature detection) |
-| `getrandom` | 0.3.4, 0.4.3 | 0.3.4: `snow` 0.10 and `dropumi-protocol`. 0.4.3: `tempfile` 3.27 (`dropumi-infra`, and the `uniffi` macros), and `proptest`'s `rand` 0.10 (dev only). | Both |
 | `syn` | 2.0.119, 3.0.9 | 2.0: `curve25519-dalek-derive`, `tracing-attributes`. 3.0: `clap_derive`, `serde_derive`, `thiserror-impl`, `tokio-macros`, and `borsh-derive` via `proptest` (dev only). | No (proc macros run at build time only) |
 
-These are not only dev or proc-macro paths: `cpufeatures` and `getrandom` are duplicated in the runtime graph as well.
-The cost (binary size, build time) is not measured. The `getrandom` 0.3 line cannot move until `snow` does
-([pinned majors](#pinned-majors)).
+`syn` is a build-time duplicate only. snow 0.10.3 moved its RustCrypto stack (`chacha20` 0.10, `poly1305` 0.9,
+`curve25519-dalek` 5.1, `sha2` 0.11) and `getrandom` 0.4 to the lines the rest of the graph uses, which removed the
+earlier `cpufeatures` and `getrandom` runtime duplicates.
 
 ## Pinned majors
 
 | Crate | Pinned to | Why | Dependabot |
 |---|---|---|---|
-| `getrandom` | 0.3 | `snow` 0.10.0 requires `getrandom` ^0.3. A different major in `dropumi-protocol` would add yet another copy. | Ignores `>=0.4.0` |
-| `sha2` | 0.10 | `snow` 0.10.0 requires `sha2` ^0.10; Dropumi's fingerprint and SAS hashing share that copy. | Ignores `>=0.11.0` |
+| `getrandom` | 0.4 | `snow` 0.10.3 requires `getrandom` ^0.4. A different major in `dropumi-protocol` would add another copy. | Ignores `>=0.5.0` |
+| `sha2` | 0.11 | `snow` 0.10.3 requires `sha2` ^0.11; Dropumi's fingerprint and SAS hashing share that copy. | Ignores `>=0.12.0` |
 
 Explicit version ranges are used because how Dependabot classifies a 0.x to 0.(x+1) bump is UNVERIFIED. Revisit both
 pins when `snow` moves to new majors ([`.github/dependabot.yml`](../.github/dependabot.yml)).

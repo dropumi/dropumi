@@ -9,7 +9,7 @@
 - Dropumi is licensed under MPL-2.0. The specification requires auditing dependency licenses before adding them, preferring mature, maintained, permissively licensed dependencies, documenting third-party attribution, and never copying code from LocalSend, PairDrop or other projects unless their licenses permit it and attribution is given.
 - It also requires CI without credentials or paid services; read-only `GITHUB_TOKEN` by default; no secrets for fork PRs; no privileged `pull_request_target` running untrusted code; third-party actions pinned to commit SHAs with a documented update strategy; required status checks that match real job names; and release/signing workflows kept separate from PR CI.
 - `minicbor` (ADR-0005) is licensed `BlueOak-1.0.0`, which is outside the most common permissive allow-lists.
-- snow 0.10 requires `getrandom` 0.3 and `sha2` 0.10 (ADR-0002); newer majors would duplicate them in the graph.
+- snow 0.10.3 requires `getrandom` 0.4 and `sha2` 0.11 (ADR-0002; 0.10.0 required 0.3 and 0.10); newer majors would duplicate them in the graph.
 
 ## Decision
 
@@ -46,7 +46,7 @@ A crate counts once per license in its expression. `BSD-2-Clause`, `BSL-1.0` and
 
 **Adding a dependency.** A new direct dependency needs a row in `docs/dependencies.md` (crate, version, license, purpose, justification), must pass `cargo deny --locked check`, and is added to `[workspace.dependencies]` in the commit that first uses it. Prefer small, maintained, pure-Rust crates and disable default features that are not needed. `Cargo.lock` is committed and every command uses `--locked`.
 
-**Pinned majors.** The direct `getrandom` 0.3 and `sha2` 0.10 dependencies follow snow. Dependabot ignores `getrandom >= 0.4.0` and `sha2 >= 0.11.0` through explicit version ranges. `getrandom` 0.4.3 is nevertheless in the graph through `tempfile` 3.27.0, which cargo-deny reports as a duplicate-version warning.
+**Pinned majors.** The direct `getrandom` 0.4 and `sha2` 0.11 dependencies follow snow. Dependabot ignores `getrandom >= 0.4.0` and `sha2 >= 0.11.0` through explicit version ranges. `getrandom` 0.4.3 is nevertheless in the graph through `tempfile` 3.27.0, which cargo-deny reports as a duplicate-version warning.
 
 **Third-party notices.** No binaries are released yet. Before the first binary release, generated third-party notices (planned: `cargo-about`) must be bundled, covering the MIT, BSD-3-Clause, Apache-2.0 (including any `NOTICE` files), BlueOak-1.0.0 and MPL-2.0 (`option-ext`) requirements; Zlib, CC0-1.0, MIT-0 and Unlicense appear only as OR alternatives, and the Unicode-3.0 crate (`unicode-ident`) is a build-time dependency of proc macros ([`dependencies.md`](../dependencies.md#third-party-notices)).
 

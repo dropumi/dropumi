@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **snow 0.10.3 for RUSTSEC-2026-0626** (GHSA-hxgq-9wwm-g797). Before 0.10.2, a handshake error in `snow` did not roll back
+  its `CipherState`: an unauthenticated peer could cause a denial of service with tampered input, and a protocol that
+  retries the handshake with chosen inputs could leak a sealed public key (XX is named).
+  - Impact on Dropumi: low. Each handshake step in `crates/protocol/src/handshake.rs` takes the state by value, so after
+    any error that state is dropped and never reused; a tampered message ends only that session, as before.
+  - `snow` moved its dependencies to `sha2` 0.11, `getrandom` 0.4, `curve25519-dalek` 5.1 and `chacha20poly1305` 0.11;
+    Dropumi's direct `sha2` and `getrandom` follow (AGENTS.md §11). The fingerprint, SAS commitment and SAS known-answer
+    tests (`identity::tests::fingerprint_kat`, `sas::tests::commitment_kat`, `sas::tests::sas_kat`) pass unchanged.
+  - `ring` is still not in the graph (snow 0.10.3 now marks `ring?/std`, ADR-0002).
+- **tokio 1.54.1** for RUSTSEC-2026-0386 (`AsyncFd::new` and related constructors violate I/O safety; Dropumi does not call
+  them) and **rustix 1.1.6** for RUSTSEC-2026-0486 (xattr functions with a zero-length buffer; Dropumi does not call
+  them). `cargo deny --locked check`: advisories, bans, licenses and sources ok.
+
 ### Added
 
 Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core changes it needed. Milestone 2b adds the Apple app for iPhone, iPad and Mac. The Android app is in progress. Pre-alpha, unaudited.
