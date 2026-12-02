@@ -193,7 +193,7 @@ local run"). No platform is ever labelled "supported".
 | iOS device and iOS simulator (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) | `DropumiFFI.xcframework` slices built with `scripts/ffi/build-apple.sh` (dev and release) | Build verified only (FFI library; no app, not run) |
 | Android arm64-v8a | `libdropumi_ffi.so` built with `scripts/ffi/build-android.sh` (NDK 27.1, API 26); `scripts/ffi/check-16k.sh` passed (all 4 LOAD segments aligned to 0x4000) | Build verified only (FFI library; no app, not run) |
 | Android x86_64 | Not built locally; CI job `ffi (android)` | Not tested (pending CI) |
-| `ffi (apple)`, `ffi (android)` (GitHub runners `macos-latest`, `ubuntu-latest`) | The CI jobs above | Not tested (pending CI) |
+| `ffi (apple)`, `ffi (android)` (GitHub runners `xcode-27`, `ubuntu-latest`) | The CI jobs above | Not tested (pending CI) |
 | Real multi-device LAN or Wi-Fi | Nothing | Not tested |
 | iPhone, iPad, Mac and Android apps | In progress (milestone 2) | Not tested (no app yet) |
 | Browser companion | Proposal and research prototype only ([ADR-0011](adr/0011-browser-companion.md)) | Not tested |
