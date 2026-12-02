@@ -248,7 +248,7 @@ jobs:
   # opt-in interop tests (scripts/apple/interop.sh).
   apple-app:
     name: apple (app)
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       SIMULATOR: iPhone 17
