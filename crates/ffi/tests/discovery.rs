@@ -289,7 +289,26 @@ fn nearby_send_falls_back_to_the_devices_live_record() {
         "one row for the device: its newest record"
     );
     send_file(&a, "dropumi-5ta1e000", false);
-    assert_eq!(finished(&mut a).status, TransferStatus::Completed);
+    let r = finished(&mut a);
+    assert_eq!(r.status, TransferStatus::Completed);
+    // The result says what was tried: the stale record's closed port first.
+    let tried: Vec<(String, dropumi_ffi::DialOutcome)> = r
+        .attempts
+        .iter()
+        .map(|t| (t.addr.clone(), t.outcome))
+        .collect();
+    assert_eq!(
+        tried.first().map(|t| t.1),
+        Some(dropumi_ffi::DialOutcome::Refused)
+    );
+    assert_eq!(
+        tried.first().map(|t| t.0.clone()),
+        Some(format!("127.0.0.1:{closed}"))
+    );
+    assert_eq!(
+        tried.last().map(|t| t.1),
+        Some(dropumi_ffi::DialOutcome::Connected)
+    );
 }
 
 /// A record of this device's own withdrawn advertisement can still arrive

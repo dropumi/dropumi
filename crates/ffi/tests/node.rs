@@ -79,6 +79,93 @@ fn pairing_finished(n: &mut TestNode) -> PairingResult {
     }
 }
 
+/// A send that ends without an answer says which addresses it tried, so the
+/// app can show it in this device's history.
+#[test]
+fn refused_send_lists_the_address_it_tried() {
+    let mut a = node();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let file = write_file(&a.inbox, "x.bin", b"x");
+    a.node
+        .send(to(closed), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.status, TransferStatus::Failed, "{r:?}");
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{closed}"),
+            outcome: dropumi_ffi::DialOutcome::Refused,
+        }]
+    );
+    assert_eq!(r.timeout_phase, None);
+    a.node.shutdown();
+}
+
+/// Connected, but the other side never starts the secure channel: the
+/// address is reported as reached and the timeout as before the handshake.
+#[test]
+fn handshake_timeout_reports_the_phase() {
+    use dropumi_application::config::Timeouts;
+    let mut a = node_with(Setup {
+        timeouts: Timeouts {
+            handshake: Duration::from_millis(500),
+            ..Timeouts::default()
+        },
+        ..Setup::default()
+    });
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let file = write_file(&a.inbox, "x.bin", b"x");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.error, Some(dropumi_ffi::ErrorCode::Timeout), "{r:?}");
+    assert!(
+        matches!(
+            r.timeout_phase,
+            Some(dropumi_ffi::TimeoutPhase::Handshake | dropumi_ffi::TimeoutPhase::PreAuth)
+        ),
+        "{r:?}"
+    );
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{port}"),
+            outcome: dropumi_ffi::DialOutcome::Connected,
+        }]
+    );
+    drop(silent);
+    a.node.shutdown();
+}
+
+#[test]
+fn completed_send_records_the_connected_address() {
+    let (mut a, b) = (node(), node());
+    pair_manually(&a, &b);
+    let port = receive(&b, ReceivePolicy::TrustedOnly, AcceptMode::AutoTrusted);
+    let file = write_file(&a.inbox, "x.bin", b"hello");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.status, TransferStatus::Completed, "{r:?}");
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{port}"),
+            outcome: dropumi_ffi::DialOutcome::Connected,
+        }]
+    );
+    a.node.shutdown();
+    b.node.shutdown();
+}
+
 #[test]
 fn trusted_send_auto_accept() {
     let (mut a, mut b) = (node(), node());

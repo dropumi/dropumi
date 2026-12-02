@@ -5010,6 +5010,54 @@ public object FfiConverterTypePlatformDiscovery: FfiConverter<PlatformDiscovery,
 
 
 /**
+ * One address a send tried, in order. Local only: for this device's own
+ * history, never logged and never sent to a peer.
+ */
+data class DialAttempt (
+    /**
+     * `ip:port`.
+     */
+    var `addr`: kotlin.String
+    , 
+    /**
+     * How it fared.
+     */
+    var `outcome`: DialOutcome
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDialAttempt: FfiConverterRustBuffer<DialAttempt> {
+    override fun read(buf: ByteBuffer): DialAttempt {
+        return DialAttempt(
+            FfiConverterString.read(buf),
+            FfiConverterTypeDialOutcome.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DialAttempt) = (
+            FfiConverterString.allocationSize(value.`addr`) +
+            FfiConverterTypeDialOutcome.allocationSize(value.`outcome`)
+    )
+
+    override fun write(value: DialAttempt, buf: ByteBuffer) {
+            FfiConverterString.write(value.`addr`, buf)
+            FfiConverterTypeDialOutcome.write(value.`outcome`, buf)
+    }
+}
+
+
+
+/**
  * This device.
  */
 data class IdentityInfo (
@@ -5831,6 +5879,16 @@ data class TransferResult (
      * For `Failed`.
      */
     var `error`: ErrorCode?
+    , 
+    /**
+     * For `Failed` with `ErrorCode::Timeout`: where it ran out of time.
+     */
+    var `timeoutPhase`: TimeoutPhase?
+    , 
+    /**
+     * Outgoing only: the addresses tried, in order (at most 8). Local only.
+     */
+    var `attempts`: List<DialAttempt>
     
 ){
     
@@ -5857,6 +5915,8 @@ public object FfiConverterTypeTransferResult: FfiConverterRustBuffer<TransferRes
             FfiConverterOptionalTypeCancelledBy.read(buf),
             FfiConverterOptionalTypeCancelCause.read(buf),
             FfiConverterOptionalTypeErrorCode.read(buf),
+            FfiConverterOptionalTypeTimeoutPhase.read(buf),
+            FfiConverterSequenceTypeDialAttempt.read(buf),
         )
     }
 
@@ -5870,7 +5930,9 @@ public object FfiConverterTypeTransferResult: FfiConverterRustBuffer<TransferRes
             FfiConverterOptionalTypeRejectCause.allocationSize(value.`rejectCause`) +
             FfiConverterOptionalTypeCancelledBy.allocationSize(value.`cancelledBy`) +
             FfiConverterOptionalTypeCancelCause.allocationSize(value.`cancelCause`) +
-            FfiConverterOptionalTypeErrorCode.allocationSize(value.`error`)
+            FfiConverterOptionalTypeErrorCode.allocationSize(value.`error`) +
+            FfiConverterOptionalTypeTimeoutPhase.allocationSize(value.`timeoutPhase`) +
+            FfiConverterSequenceTypeDialAttempt.allocationSize(value.`attempts`)
     )
 
     override fun write(value: TransferResult, buf: ByteBuffer) {
@@ -5884,6 +5946,8 @@ public object FfiConverterTypeTransferResult: FfiConverterRustBuffer<TransferRes
             FfiConverterOptionalTypeCancelledBy.write(value.`cancelledBy`, buf)
             FfiConverterOptionalTypeCancelCause.write(value.`cancelCause`, buf)
             FfiConverterOptionalTypeErrorCode.write(value.`error`, buf)
+            FfiConverterOptionalTypeTimeoutPhase.write(value.`timeoutPhase`, buf)
+            FfiConverterSequenceTypeDialAttempt.write(value.`attempts`, buf)
     }
 }
 
@@ -6317,6 +6381,53 @@ public object FfiConverterTypeConfigProblem: FfiConverterRustBuffer<ConfigProble
     override fun allocationSize(value: ConfigProblem) = 4UL
 
     override fun write(value: ConfigProblem, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * How one address of a send fared.
+ */
+
+enum class DialOutcome {
+    
+    /**
+     * The connection was made (the send went on from here).
+     */
+    CONNECTED,
+    /**
+     * No answer in time.
+     */
+    TIMED_OUT,
+    /**
+     * Refused or unreachable.
+     */
+    REFUSED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDialOutcome: FfiConverterRustBuffer<DialOutcome> {
+    override fun read(buf: ByteBuffer) = try {
+        DialOutcome.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DialOutcome) = 4UL
+
+    override fun write(value: DialOutcome, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -8772,6 +8883,77 @@ public object FfiConverterTypeSendTarget : FfiConverterRustBuffer<SendTarget>{
 
 
 /**
+ * Where a send or receive ran out of time.
+ */
+
+enum class TimeoutPhase {
+    
+    /**
+     * Connecting to every address timed out.
+     */
+    CONNECT,
+    /**
+     * Connected, but the other device did not start the secure channel.
+     */
+    PRE_AUTH,
+    /**
+     * Connected, but the handshake did not finish.
+     */
+    HANDSHAKE,
+    /**
+     * The offer did not arrive or was not answered.
+     */
+    OFFER,
+    /**
+     * The other person did not decide.
+     */
+    CONSENT,
+    /**
+     * The code was not confirmed.
+     */
+    SAS,
+    /**
+     * The other device stopped sending data.
+     */
+    IDLE,
+    /**
+     * Writing made no progress.
+     */
+    WRITE,
+    /**
+     * Another phase.
+     */
+    OTHER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTimeoutPhase: FfiConverterRustBuffer<TimeoutPhase> {
+    override fun read(buf: ByteBuffer) = try {
+        TimeoutPhase.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: TimeoutPhase) = 4UL
+
+    override fun write(value: TimeoutPhase, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * How a transfer ended.
  */
 
@@ -9257,6 +9439,38 @@ public object FfiConverterOptionalTypeRejectCause: FfiConverterRustBuffer<Reject
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeTimeoutPhase: FfiConverterRustBuffer<TimeoutPhase?> {
+    override fun read(buf: ByteBuffer): TimeoutPhase? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTimeoutPhase.read(buf)
+    }
+
+    override fun allocationSize(value: TimeoutPhase?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTimeoutPhase.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TimeoutPhase?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTimeoutPhase.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -9275,6 +9489,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeDialAttempt: FfiConverterRustBuffer<List<DialAttempt>> {
+    override fun read(buf: ByteBuffer): List<DialAttempt> {
+        val len = buf.getInt()
+        return List<DialAttempt>(len) {
+            FfiConverterTypeDialAttempt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DialAttempt>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDialAttempt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DialAttempt>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDialAttempt.write(it, buf)
         }
     }
 }

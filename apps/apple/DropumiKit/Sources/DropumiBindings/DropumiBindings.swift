@@ -2960,6 +2960,76 @@ public func FfiConverterTypePlatformDiscovery_lower(_ value: PlatformDiscovery) 
 
 
 /**
+ * One address a send tried, in order. Local only: for this device's own
+ * history, never logged and never sent to a peer.
+ */
+public struct DialAttempt: Equatable, Hashable {
+    /**
+     * `ip:port`.
+     */
+    public var addr: String
+    /**
+     * How it fared.
+     */
+    public var outcome: DialOutcome
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `ip:port`.
+         */addr: String, 
+        /**
+         * How it fared.
+         */outcome: DialOutcome) {
+        self.addr = addr
+        self.outcome = outcome
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DialAttempt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDialAttempt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DialAttempt {
+        return
+            try DialAttempt(
+                addr: FfiConverterString.read(from: &buf), 
+                outcome: FfiConverterTypeDialOutcome.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DialAttempt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.addr, into: &buf)
+        FfiConverterTypeDialOutcome.write(value.outcome, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialAttempt_lift(_ buf: RustBuffer) throws -> DialAttempt {
+    return try FfiConverterTypeDialAttempt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialAttempt_lower(_ value: DialAttempt) -> RustBuffer {
+    return FfiConverterTypeDialAttempt.lower(value)
+}
+
+
+/**
  * This device.
  */
 public struct IdentityInfo: Equatable, Hashable {
@@ -4094,6 +4164,14 @@ public struct TransferResult: Equatable, Hashable {
      * For `Failed`.
      */
     public var error: ErrorCode?
+    /**
+     * For `Failed` with `ErrorCode::Timeout`: where it ran out of time.
+     */
+    public var timeoutPhase: TimeoutPhase?
+    /**
+     * Outgoing only: the addresses tried, in order (at most 8). Local only.
+     */
+    public var attempts: [DialAttempt]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4127,7 +4205,13 @@ public struct TransferResult: Equatable, Hashable {
          */cancelCause: CancelCause?, 
         /**
          * For `Failed`.
-         */error: ErrorCode?) {
+         */error: ErrorCode?, 
+        /**
+         * For `Failed` with `ErrorCode::Timeout`: where it ran out of time.
+         */timeoutPhase: TimeoutPhase?, 
+        /**
+         * Outgoing only: the addresses tried, in order (at most 8). Local only.
+         */attempts: [DialAttempt]) {
         self.status = status
         self.transferId = transferId
         self.filesStored = filesStored
@@ -4138,6 +4222,8 @@ public struct TransferResult: Equatable, Hashable {
         self.cancelledBy = cancelledBy
         self.cancelCause = cancelCause
         self.error = error
+        self.timeoutPhase = timeoutPhase
+        self.attempts = attempts
     }
 
     
@@ -4165,7 +4251,9 @@ public struct FfiConverterTypeTransferResult: FfiConverterRustBuffer {
                 rejectCause: FfiConverterOptionTypeRejectCause.read(from: &buf), 
                 cancelledBy: FfiConverterOptionTypeCancelledBy.read(from: &buf), 
                 cancelCause: FfiConverterOptionTypeCancelCause.read(from: &buf), 
-                error: FfiConverterOptionTypeErrorCode.read(from: &buf)
+                error: FfiConverterOptionTypeErrorCode.read(from: &buf), 
+                timeoutPhase: FfiConverterOptionTypeTimeoutPhase.read(from: &buf), 
+                attempts: FfiConverterSequenceTypeDialAttempt.read(from: &buf)
         )
     }
 
@@ -4180,6 +4268,8 @@ public struct FfiConverterTypeTransferResult: FfiConverterRustBuffer {
         FfiConverterOptionTypeCancelledBy.write(value.cancelledBy, into: &buf)
         FfiConverterOptionTypeCancelCause.write(value.cancelCause, into: &buf)
         FfiConverterOptionTypeErrorCode.write(value.error, into: &buf)
+        FfiConverterOptionTypeTimeoutPhase.write(value.timeoutPhase, into: &buf)
+        FfiConverterSequenceTypeDialAttempt.write(value.attempts, into: &buf)
     }
 }
 
@@ -4892,6 +4982,91 @@ public func FfiConverterTypeConfigProblem_lift(_ buf: RustBuffer) throws -> Conf
 #endif
 public func FfiConverterTypeConfigProblem_lower(_ value: ConfigProblem) -> RustBuffer {
     return FfiConverterTypeConfigProblem.lower(value)
+}
+
+
+
+/**
+ * How one address of a send fared.
+ */
+
+public enum DialOutcome: Equatable, Hashable {
+    
+    /**
+     * The connection was made (the send went on from here).
+     */
+    case connected
+    /**
+     * No answer in time.
+     */
+    case timedOut
+    /**
+     * Refused or unreachable.
+     */
+    case refused
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DialOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDialOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = DialOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DialOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .connected
+        
+        case 2: return .timedOut
+        
+        case 3: return .refused
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DialOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .connected:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .timedOut:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .refused:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialOutcome_lift(_ buf: RustBuffer) throws -> DialOutcome {
+    return try FfiConverterTypeDialOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialOutcome_lower(_ value: DialOutcome) -> RustBuffer {
+    return FfiConverterTypeDialOutcome.lower(value)
 }
 
 
@@ -7058,6 +7233,151 @@ public func FfiConverterTypeSendTarget_lower(_ value: SendTarget) -> RustBuffer 
 
 
 /**
+ * Where a send or receive ran out of time.
+ */
+
+public enum TimeoutPhase: Equatable, Hashable {
+    
+    /**
+     * Connecting to every address timed out.
+     */
+    case connect
+    /**
+     * Connected, but the other device did not start the secure channel.
+     */
+    case preAuth
+    /**
+     * Connected, but the handshake did not finish.
+     */
+    case handshake
+    /**
+     * The offer did not arrive or was not answered.
+     */
+    case offer
+    /**
+     * The other person did not decide.
+     */
+    case consent
+    /**
+     * The code was not confirmed.
+     */
+    case sas
+    /**
+     * The other device stopped sending data.
+     */
+    case idle
+    /**
+     * Writing made no progress.
+     */
+    case write
+    /**
+     * Another phase.
+     */
+    case other
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TimeoutPhase: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTimeoutPhase: FfiConverterRustBuffer {
+    typealias SwiftType = TimeoutPhase
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TimeoutPhase {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .connect
+        
+        case 2: return .preAuth
+        
+        case 3: return .handshake
+        
+        case 4: return .offer
+        
+        case 5: return .consent
+        
+        case 6: return .sas
+        
+        case 7: return .idle
+        
+        case 8: return .write
+        
+        case 9: return .other
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TimeoutPhase, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .connect:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .preAuth:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .handshake:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .offer:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .consent:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .sas:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .idle:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .write:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .other:
+            writeInt(&buf, Int32(9))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTimeoutPhase_lift(_ buf: RustBuffer) throws -> TimeoutPhase {
+    return try FfiConverterTypeTimeoutPhase.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTimeoutPhase_lower(_ value: TimeoutPhase) -> RustBuffer {
+    return FfiConverterTypeTimeoutPhase.lower(value)
+}
+
+
+
+/**
  * How a transfer ended.
  */
 
@@ -7527,6 +7847,30 @@ fileprivate struct FfiConverterOptionTypeRejectCause: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeTimeoutPhase: FfiConverterRustBuffer {
+    typealias SwiftType = TimeoutPhase?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTimeoutPhase.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTimeoutPhase.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -7544,6 +7888,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDialAttempt: FfiConverterRustBuffer {
+    typealias SwiftType = [DialAttempt]
+
+    public static func write(_ value: [DialAttempt], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDialAttempt.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DialAttempt] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DialAttempt]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDialAttempt.read(from: &buf))
         }
         return seq
     }

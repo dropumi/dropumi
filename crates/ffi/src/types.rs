@@ -408,6 +408,69 @@ pub enum CancelCause {
     Other,
 }
 
+/// How one address of a send fared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DialOutcome {
+    /// The connection was made (the send went on from here).
+    Connected,
+    /// No answer in time.
+    TimedOut,
+    /// Refused or unreachable.
+    Refused,
+}
+
+/// One address a send tried, in order. Local only: for this device's own
+/// history, never logged and never sent to a peer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DialAttempt {
+    /// `ip:port`.
+    pub addr: String,
+    /// How it fared.
+    pub outcome: DialOutcome,
+}
+
+/// Where a send or receive ran out of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimeoutPhase {
+    /// Connecting to every address timed out.
+    Connect,
+    /// Connected, but the other device did not start the secure channel.
+    PreAuth,
+    /// Connected, but the handshake did not finish.
+    Handshake,
+    /// The offer did not arrive or was not answered.
+    Offer,
+    /// The other person did not decide.
+    Consent,
+    /// The code was not confirmed.
+    Sas,
+    /// The other device stopped sending data.
+    Idle,
+    /// Writing made no progress.
+    Write,
+    /// Another phase.
+    Other,
+}
+
+impl TimeoutPhase {
+    /// The phase of a timeout error, `None` for any other error.
+    #[must_use]
+    pub fn of(error: &dropumi_domain::error::TransferError) -> Option<Self> {
+        use dropumi_domain::error::Phase;
+        error.phase().map(|p| match p {
+            Phase::Connect => Self::Connect,
+            Phase::PreAuth => Self::PreAuth,
+            Phase::Handshake => Self::Handshake,
+            Phase::Offer => Self::Offer,
+            Phase::Consent => Self::Consent,
+            Phase::Sas => Self::Sas,
+            Phase::Idle => Self::Idle,
+            Phase::Write => Self::Write,
+            _ => Self::Other,
+        })
+    }
+}
+
 /// The result of a transfer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TransferResult {
@@ -431,6 +494,10 @@ pub struct TransferResult {
     pub cancel_cause: Option<CancelCause>,
     /// For `Failed`.
     pub error: Option<ErrorCode>,
+    /// For `Failed` with `ErrorCode::Timeout`: where it ran out of time.
+    pub timeout_phase: Option<TimeoutPhase>,
+    /// Outgoing only: the addresses tried, in order (at most 8). Local only.
+    pub attempts: Vec<DialAttempt>,
 }
 
 impl TransferResult {
@@ -446,6 +513,8 @@ impl TransferResult {
             cancelled_by: None,
             cancel_cause: None,
             error: None,
+            timeout_phase: None,
+            attempts: Vec::new(),
         }
     }
 
@@ -524,6 +593,7 @@ impl From<&TransferOutcome> for TransferResult {
             TransferOutcome::Failed { transfer_id, error } => Self {
                 transfer_id: transfer_id.map(|t| t.to_hex()),
                 error: Some(ErrorCode::of(error)),
+                timeout_phase: TimeoutPhase::of(error),
                 ..Self::base(TransferStatus::Failed)
             },
         }

@@ -54,10 +54,10 @@ use crate::prompts::{AnswerKind, PromptRegistry, UiInteraction};
 use crate::runtime::{Runtime, lock, on_app_thread};
 use crate::source::{CompositeSource, SendItem};
 use crate::types::{
-    AcceptMode, Direction, IdentityInfo, NearbyPeer, NodeConfig, NodeEvent, OfferedFile,
-    OperationKind, OperationResult, PairingResult, PeerInfo, Progress, Prompt, ReceiveOptions,
-    ReceivePolicy, ReceiverInfo, ReceiverStopReason, SendOptions, SendTarget, TransferResult,
-    TrustedDeviceInfo, policy_info,
+    AcceptMode, DialAttempt, DialOutcome, Direction, IdentityInfo, NearbyPeer, NodeConfig,
+    NodeEvent, OfferedFile, OperationKind, OperationResult, PairingResult, PeerInfo, Progress,
+    Prompt, ReceiveOptions, ReceivePolicy, ReceiverInfo, ReceiverStopReason, SendOptions,
+    SendTarget, TimeoutPhase, TransferResult, TrustedDeviceInfo, policy_info,
 };
 
 /// Files per send (protocol limit).
@@ -933,13 +933,38 @@ fn map_event(event: AppEvent, ctx: PumpCtx) -> Option<NodeEvent> {
 }
 
 /// Forwards core events to the mailbox until the use case drops its sink.
+/// Returns the addresses an outgoing operation tried, in order (at most
+/// [`MAX_ADDRESSES`]): an address with no `DialFailed` is the one it
+/// connected to.
 async fn pump(
     mut rx: mpsc::Receiver<AppEvent>,
     ctx: PumpCtx,
     mailbox: Arc<Mailbox>,
     incoming: Arc<Mutex<HashSet<String>>>,
-) {
+) -> Vec<DialAttempt> {
+    let mut attempts: Vec<DialAttempt> = Vec::new();
     while let Some(event) = rx.recv().await {
+        if let PumpCtx::Outgoing(_) = ctx {
+            match &event {
+                AppEvent::Connecting { addr } if attempts.len() < MAX_ADDRESSES => {
+                    attempts.push(DialAttempt {
+                        addr: addr.to_string(),
+                        outcome: DialOutcome::Connected,
+                    });
+                }
+                AppEvent::DialFailed { addr, timed_out } => {
+                    let addr = addr.to_string();
+                    if let Some(a) = attempts.iter_mut().rev().find(|a| a.addr == addr) {
+                        a.outcome = if *timed_out {
+                            DialOutcome::TimedOut
+                        } else {
+                            DialOutcome::Refused
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
         if let PumpCtx::Incoming = ctx {
             match &event {
                 AppEvent::OfferReceived { transfer_id, .. } => {
@@ -957,6 +982,7 @@ async fn pump(
             mailbox.push(e);
         }
     }
+    attempts
 }
 
 fn usecase_code(e: &UseCaseError) -> ErrorCode {
@@ -1198,11 +1224,18 @@ impl Engine {
                 });
                 use_case.run(request, cancel).await
             };
-            let _ = pump.await;
-            let result = match &outcome {
+            let attempts = pump.await.unwrap_or_default();
+            let mut result = match &outcome {
                 Ok(o) => TransferResult::from(o),
-                Err(e) => TransferResult::failed(usecase_code(e)),
+                Err(e) => {
+                    let mut r = TransferResult::failed(usecase_code(e));
+                    if let UseCaseError::Transfer(t) = e {
+                        r.timeout_phase = TimeoutPhase::of(t);
+                    }
+                    r
+                }
             };
+            result.attempts = attempts;
             if let Some(engine) = engine.upgrade() {
                 engine.finish_op(
                     op,
