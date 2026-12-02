@@ -127,7 +127,7 @@ jobs:
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+      matrix: { os: [ubuntu-latest, xcode-27, windows-latest] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -182,7 +182,7 @@ jobs:
       matrix:
         include:
           - { target: aarch64-linux-android, os: ubuntu-latest }
-          - { target: aarch64-apple-ios, os: macos-latest }
+          - { target: aarch64-apple-ios, os: xcode-27 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env: { TARGET: "${{ matrix.target }}", ANDROID_API: "26" }

@@ -147,7 +147,7 @@ cargo deny --locked check                                                       
 
 | Job | What it does |
 |---|---|
-| `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)` | The full test suite on each OS |
+| `test (ubuntu-latest)`, `test (xcode-27)`, `test (windows-latest)` | The full test suite on each OS |
 | `build (aarch64-linux-android)`, `build (aarch64-apple-ios)` | Builds the core library crates only (`--exclude dropumi-cli --exclude dropumi-ffi --exclude dropumi-ffi-bindgen --no-default-features`). Nothing is linked into an app or run. |
 | `ffi (apple)` | macOS: the committed bindings are up to date, the XCFramework builds (iOS device, iOS simulator, macOS), and `swift test` runs the Swift binding tests. Not required. |
 | `ffi (android)` | Linux: `libdropumi_ffi.so` builds for arm64-v8a and x86_64 with 16 KB pages, and Gradle runs the Kotlin binding tests on the host JVM. Not required. |
