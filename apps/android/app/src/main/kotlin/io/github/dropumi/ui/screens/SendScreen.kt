@@ -166,7 +166,7 @@ private fun Targets(state: AppState, selected: String?, peer: NearbyPeer?, onSel
                         containerColor = c.surface,
                         labelColor = c.textPrimary,
                         iconColor = c.textPrimary,
-                        selectedContainerColor = c.accent,
+                        selectedContainerColor = c.accentFill,
                         selectedLabelColor = c.onAccent,
                         selectedLeadingIconColor = c.onAccent,
                     ),

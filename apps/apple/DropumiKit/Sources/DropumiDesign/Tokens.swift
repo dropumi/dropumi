@@ -71,6 +71,12 @@ public enum DS {
     /// `accent-soft`). Added for the apps; for @santoadji21 to review.
     public static let accentText = Color(light: 0x0B6E7C, dark: 0x3CC4D4)
     public static let ring = Color(light: 0x0E94A6, dark: 0x3CC4D4, alpha: 0.25)
+    /// Fill behind `onAccent` text (primary buttons, a selected chip). White
+    /// on light `accent` is about 4.1:1, below WCAG AA's 4.5:1 for 16 pt
+    /// labels (the iOS accessibility audit and CI measured 4.1:1), so light
+    /// mode fills use the deeper teal (about 5.9:1 with white). Dark is
+    /// unchanged. Added 2026-12-03; for @santoadji21 to review.
+    public static let accentFill = Color(light: 0x0B6E7C, dark: 0x3CC4D4)
     public static let onAccent = Color(light: 0xFFFFFF, dark: 0x06111F)
     public static let success = Color(light: 0x1E9E6A, dark: 0x4FD3A0)
     public static let danger = Color(light: 0xC93B3B, dark: 0xFF8080)
