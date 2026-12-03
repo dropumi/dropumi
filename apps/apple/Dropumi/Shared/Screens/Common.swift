@@ -164,7 +164,10 @@ struct ToastHost: View {
                 .task(id: toast.id) {
                     AccessibilityNotification.Announcement("\(toast.title). \(toast.message)").post()
                     guard !voiceOver, !toast.staysUntilDismissed else { return }
-                    try? await Task.sleep(for: .seconds(6))
+                    // Under UI tests the toast stays longer: a test audits the
+                    // toast before tapping it, which takes more than 6 s on a
+                    // slow simulator (CI). Release builds always use 6 s.
+                    try? await Task.sleep(for: .seconds(TestHost.isActive ? 120 : 6))
                     if model.toast?.id == toast.id { model.dismissToast() }
                 }
         }
