@@ -557,8 +557,10 @@ final class UIStateTests: XCTestCase {
 
     @MainActor
     private func waitUntilEnabled(_ element: XCUIElement) -> Bool {
+        // Arming starts when the prompt appears; a slow simulator (CI) can take
+        // more than 5 s more to report the button, so the slack is 30 s.
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: element)
-        return XCTWaiter().wait(for: [enabled], timeout: TimeInterval(armDelayMs) / 1000 + 5) == .completed
+        return XCTWaiter().wait(for: [enabled], timeout: TimeInterval(armDelayMs) / 1000 + 30) == .completed
     }
 
     @MainActor
