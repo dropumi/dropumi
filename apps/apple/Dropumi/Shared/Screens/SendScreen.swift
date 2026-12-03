@@ -282,7 +282,7 @@ private struct TargetChip: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 34)
             .foregroundStyle(selected ? DS.onAccent : DS.textPrimary)
-            .background(Capsule().fill(selected ? DS.accent : DS.surface))
+            .background(Capsule().fill(selected ? DS.accentFill : DS.surface))
             .overlay(Capsule().stroke(selected ? .clear : DS.border))
         }
         .buttonStyle(.plain)
