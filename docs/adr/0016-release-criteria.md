@@ -15,6 +15,8 @@
     #12, #13). None is merged into `main`.
   - Protocol v1 is a draft (ADR-0005, "Accepted (draft protocol)").
   - Neither Dropumi nor `snow` has had an independent security review (ADR-0002).
+  - **CI:** every job was green on all five pull requests on 2026-12-03, including `apple (app)` on the iOS simulator
+    and the workspace tests on Ubuntu 26.04.1 x64, macOS 27.0.1 arm64 and Windows Server 2025 x64 (`docs/testing.md`).
 - **Evidence so far** (run [2026-12-02-01](../device-tests/runs/2026-12-02-01.md)):
   - The apps' real core against the CLI passed on one Galaxy A54 (Android 17), one Mac (macOS 27.2.1) and one iPhone 15
     (iOS 27.2.1).
@@ -23,6 +25,7 @@
 - **Open problems:**
   - Android background receiving (milestone 2c-2) is not implemented.
   - One device's sends once timed out for about 15 minutes, cause not established (run 2026-12-02-01, Finding 2).
+  - The iOS app's menu has two ⌘O shortcuts (run 2026-12-02-01, Finding 6).
 - **An Expo Exact version of the apps exists only as a spike, outside this repository.** It depends on local patches to
   Exact (the Android build and manifest, iOS file sharing).
 - **Security response:** RUSTSEC-2026-0626 (`snow`) was found by CI's `cargo-deny` job and fixed the same day. That path
@@ -119,7 +122,7 @@ App Store, Google Play, and CLI binaries on GitHub Releases.
 - Who performs the security review, its scope and its budget.
 - Which iPad and Android tablet models count as a "device per shipped OS major version".
 - Whether the Mac app ships in the Mac App Store, as a notarized download, or both.
-- Whether the CLI ships for Windows and Linux in `0.1.0`. Today: Windows is build-only, Linux is CI and a container.
+- Whether the CLI ships for Windows and Linux in `0.1.0`. Today: on Windows and Linux the CLI has run only in CI (workspace tests on loopback) and, for Linux, in a container.
 
 ## Implementation
 
