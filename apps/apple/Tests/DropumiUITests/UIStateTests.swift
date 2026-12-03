@@ -32,6 +32,7 @@ final class UIStateTests: XCTestCase {
         let screen = app.frame
         var remeasured: [String] = []
         var unattributed: [String] = []
+        var scaling: [DynamicTypeReport] = []
         try app.performAccessibilityAudit { issue in
             // Scrolling content passes under the translucent tab bar; its
             // contrast there is the system bar's, not the app's.
@@ -71,6 +72,16 @@ final class UIStateTests: XCTestCase {
                element.elementType == .searchField, element.frame.intersection(topBars).height > 1 {
                 return true
             }
+            // CI's iOS simulator at times reports every text on the pairing
+            // screen as not scaling with Dynamic Type, though all use fonts
+            // that scale (`relativeTo:`) and the same build passes locally and
+            // on an iPhone. So a Dynamic Type report is measured after the test
+            // (below): it still fails unless the element grows at a larger size.
+            if issue.auditType == .dynamicType, let element = issue.element, !element.label.isEmpty {
+                scaling.append(DynamicTypeReport(
+                    type: element.elementType.rawValue, label: element.label, height: element.frame.height))
+                return true
+            }
             // A report with no element is not attributable to the app: on iOS
             // 27.2.1 the audit reports contrast and "potentially inaccessible text"
             // with no element in the top bars' area (the system status bar), and
@@ -97,6 +108,55 @@ final class UIStateTests: XCTestCase {
             print("Contrast re-measured (audit report not confirmed): " + remeasured.joined(separator: "; "))
         }
         XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"), file: file, line: line)
+        if !scaling.isEmpty {
+            verifyScaling(scaling, launchArguments: app.launchArguments, file: file, line: line)
+        }
+    }
+
+    /// A Dynamic Type report from the audit, to measure.
+    private struct DynamicTypeReport: Sendable {
+        let type: UInt
+        let label: String
+        let height: CGFloat
+    }
+
+    /// The text size the reported elements are measured at.
+    private static let largeTextSize = "UICTContentSizeCategoryAccessibilityXXXL"
+
+    /// After the test (tests go on after `audit`), relaunches the same
+    /// scenario at the largest accessibility text size. Each reported element
+    /// must be there and at least 1.25 times as tall as when it was reported;
+    /// one that is missing or did not grow fails the test at the `audit` call.
+    @MainActor
+    private func verifyScaling(
+        _ reports: [DynamicTypeReport], launchArguments: [String], file: StaticString, line: UInt
+    ) {
+        addTeardownBlock { @MainActor in
+            let large = XCUIApplication()
+            large.launchArguments = launchArguments + ["-UIPreferredContentSizeCategoryName", Self.largeTextSize]
+            large.launch()
+            var grew: [String] = []
+            var failed: [String] = []
+            for (index, report) in reports.enumerated() {
+                let type = XCUIElement.ElementType(rawValue: report.type) ?? .any
+                let match = large.descendants(matching: type)
+                    .matching(NSPredicate(format: "label == %@", report.label)).firstMatch
+                let found = match.waitForExistence(timeout: index == 0 ? 30 : 5)
+                let height = found ? match.frame.height : 0
+                let entry = "'\(report.label)' \(String(format: "%.0f", report.height)) -> \(String(format: "%.0f", height)) pt"
+                if found, height >= report.height * 1.25 {
+                    grew.append(entry)
+                } else {
+                    failed.append("Dynamic Type font sizes are partially unsupported, and at \(Self.largeTextSize) "
+                        + (found ? "it did not grow: \(entry)" : "it was not found: '\(report.label)'"))
+                }
+            }
+            if !grew.isEmpty {
+                print("Dynamic Type re-measured (audit report not confirmed): " + grew.joined(separator: "; "))
+            }
+            XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"), file: file, line: line)
+            large.terminate()
+        }
     }
 
     /// The contrast of what is drawn in `frame` (points): the relative
