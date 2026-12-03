@@ -4,6 +4,7 @@
 // audit. They run the app on the fake core (DEBUG only) and say nothing
 // about the real core, the network or OS permissions.
 
+import AppKit
 import XCTest
 
 final class MacUIStateTests: XCTestCase {
@@ -21,6 +22,10 @@ final class MacUIStateTests: XCTestCase {
         let windowFrame = window.exists ? window.frame : .null
         let sheet = app.sheets.element(boundBy: 0)
         let sheetFrame = sheet.exists ? sheet.frame : .null
+        // Screenshots of each display, taken at the first contrast report, to
+        // measure a reported contrast failure against what is drawn (below).
+        var shots: [XCUIScreenshot]?
+        var remeasured: [String] = []
         try app.performAccessibilityAudit { issue in
             // A Parent/Child mismatch the audit cannot attribute to any element
             // (it reports none) after Pair is pressed on the pairing screen.
@@ -29,16 +34,6 @@ final class MacUIStateTests: XCTestCase {
             // ready and the asking states (macOS 27.0.1, 2026-10-25). With an
             // element named, the issue is still reported.
             if issue.auditType == .parentChild, issue.element == nil {
-                return true
-            }
-            // The code digits: the audit reports "Contrast failed" on them on
-            // macOS 27.0.1, though they measure 13.00:1 on screen (#F5F8FB on
-            // #192E46: `screencapture -R` of the element's frame, WCAG
-            // luminance of its darkest and lightest pixels; 2026-10-18). The
-            // iPhone's audit checks the same SasCodeView's contrast and passes.
-            // XCUITest cannot capture the built-in display here, so the
-            // measurement cannot run in this test.
-            if issue.auditType == .contrast, issue.element?.identifier == "code.digits" {
                 return true
             }
             // Behind a presented sheet the window's content is inert, and
@@ -74,13 +69,85 @@ final class MacUIStateTests: XCTestCase {
                 || (element.elementType == .group && element.frame == sheetFrame) {
                 return true
             }
+            // The audit reports "Contrast failed" for text that measures well
+            // above WCAG's 4.5:1 on screen: the code digits (13.00:1, by hand
+            // on macOS 27.0.1, 2026-10-18), and on macOS 27.2.1 the pairing
+            // screen's address note (8.43:1) and the offer's "Total" (7.16:1)
+            // and size (14.75:1). So a reported contrast failure is measured
+            // from a screenshot of the display that shows it, and it still
+            // fails below 4.5:1, or when it cannot be measured.
+            if issue.auditType == .contrast, let element = issue.element,
+               let ratio = Self.measuredContrast(
+                   of: element.frame,
+                   in: shots ?? { let s = XCUIScreen.screens.map { $0.screenshot() }; shots = s; return s }()),
+               ratio >= 4.5 {
+                let text = element.label.isEmpty ? (element.value as? String ?? "") : element.label
+                remeasured.append("'\(text)' measured \(String(format: "%.1f", ratio)):1")
+                return true
+            }
             let element = issue.element.map {
-                "\($0.elementType.rawValue) '\($0.label)' id='\($0.identifier)' frame=\($0.frame)"
+                "\($0.elementType.rawValue) '\($0.label)' value='\(($0.value as? String) ?? "")' id='\($0.identifier)' frame=\($0.frame)"
             } ?? "? \(issue.detailedDescription)"
             issues.append("\(issue.compactDescription): \(element)")
             return true
         }
+        if !remeasured.isEmpty {
+            print("Contrast re-measured (audit report not confirmed): " + remeasured.joined(separator: "; "))
+        }
         XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"), file: file, line: line)
+    }
+
+    /// The contrast of what is drawn in `frame` (global points, origin at the
+    /// top left of the main display), measured on the screenshot of the
+    /// display that shows it: the relative luminance of its lightest and
+    /// darkest pixels (98th and 2nd percentiles, so anti-aliasing and stray
+    /// pixels do not decide), WCAG 2.x formula. Nil when it cannot be measured.
+    @MainActor
+    private static func measuredContrast(of frame: CGRect, in shots: [XCUIScreenshot]) -> Double? {
+        guard !frame.isEmpty, let mainTop = NSScreen.screens.first?.frame.maxY else { return nil }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        // NSScreen frames have their origin at the bottom left; flip them.
+        guard let screen = NSScreen.screens.first(where: {
+            CGRect(x: $0.frame.minX, y: mainTop - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height)
+                .contains(center)
+        }) else { return nil }
+        let scale = screen.backingScaleFactor
+        let pixels = CGSize(width: screen.frame.width * scale, height: screen.frame.height * scale)
+        // XCUIScreen does not say which display it is: match by pixel size.
+        guard let image = shots.lazy
+            .compactMap({ $0.image.cgImage(forProposedRect: nil, context: nil, hints: nil) })
+            .first(where: { CGFloat($0.width) == pixels.width && CGFloat($0.height) == pixels.height })
+        else { return nil }
+        let local = CGRect(x: (frame.minX - screen.frame.minX) * scale,
+                           y: (frame.minY - (mainTop - screen.frame.maxY)) * scale,
+                           width: frame.width * scale, height: frame.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !local.isEmpty, let crop = image.cropping(to: local),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = crop.width, height = crop.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn, width * height > 10 else { return nil }
+        func linear(_ c: UInt8) -> Double {
+            let v = Double(c) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        var luminance: [Double] = []
+        luminance.reserveCapacity(width * height)
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            luminance.append(0.2126 * linear(bytes[i]) + 0.7152 * linear(bytes[i + 1]) + 0.0722 * linear(bytes[i + 2]))
+        }
+        luminance.sort()
+        let darkest = luminance[luminance.count * 2 / 100]
+        let lightest = luminance[min(luminance.count - 1, luminance.count * 98 / 100)]
+        return (lightest + 0.05) / (darkest + 0.05)
     }
 
     @MainActor
