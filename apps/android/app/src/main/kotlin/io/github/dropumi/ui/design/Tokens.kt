@@ -27,6 +27,12 @@ data class DSColors(
      * darker teal. The same token as the Apple apps.
      */
     val accentText: Color,
+    /**
+     * Fill behind `onAccent` text (primary buttons, the selected chip, the
+     * Transfers badge): white on light `accent` is about 4.1:1, below 4.5:1,
+     * so light mode uses the deeper teal. The same token as the Apple apps.
+     */
+    val accentFill: Color,
     val ring: Color,
     val onAccent: Color,
     val success: Color,
@@ -48,6 +54,7 @@ object DSPalette {
         accent = Color(0xFF0E8A9B),
         accentSoft = Color(0xFFD6EEF2),
         accentText = Color(0xFF0B6E7C),
+        accentFill = Color(0xFF0B6E7C),
         ring = Color(0x400E94A6),
         onAccent = Color(0xFFFFFFFF),
         success = Color(0xFF1E9E6A),
@@ -66,6 +73,7 @@ object DSPalette {
         accent = Color(0xFF3CC4D4),
         accentSoft = Color(0xFF123A4C),
         accentText = Color(0xFF3CC4D4),
+        accentFill = Color(0xFF3CC4D4),
         ring = Color(0x403CC4D4),
         onAccent = Color(0xFF06111F),
         success = Color(0xFF4FD3A0),

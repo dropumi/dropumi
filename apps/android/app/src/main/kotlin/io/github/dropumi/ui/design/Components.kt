@@ -104,9 +104,9 @@ fun PrimaryButton(
         enabled = enabled,
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = c.accent,
+            containerColor = c.accentFill,
             contentColor = c.onAccent,
-            disabledContainerColor = c.accent.copy(alpha = 0.4f),
+            disabledContainerColor = c.accentFill.copy(alpha = 0.4f),
             disabledContentColor = c.onAccent,
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),

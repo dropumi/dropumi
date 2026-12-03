@@ -294,7 +294,7 @@ private val tabItems = listOf(
 @Composable
 private fun TabIcon(item: TabItem, activeCount: Int) {
     if (item.tab == Tab.TRANSFERS && activeCount > 0) {
-        BadgedBox(badge = { Badge(containerColor = DS.colors.accent, contentColor = DS.colors.onAccent) { Text("$activeCount") } }) {
+        BadgedBox(badge = { Badge(containerColor = DS.colors.accentFill, contentColor = DS.colors.onAccent) { Text("$activeCount") } }) {
             Icon(painterResource(item.icon), contentDescription = null, modifier = Modifier.size(22.dp))
         }
     } else {
