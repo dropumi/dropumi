@@ -25,7 +25,6 @@
 - **Open problems:**
   - Android background receiving (milestone 2c-2) is not implemented.
   - One device's sends once timed out for about 15 minutes, cause not established (run 2026-12-02-01, Finding 2).
-  - The iOS app's menu has two ⌘O shortcuts (run 2026-12-02-01, Finding 6).
 - **An Expo Exact version of the apps exists only as a spike, outside this repository.** It depends on local patches to
   Exact (the Android build and manifest, iOS file sharing).
 - **Security response:** RUSTSEC-2026-0626 (`snow`) was found by CI's `cargo-deny` job and fixed the same day. That path
