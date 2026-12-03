@@ -81,8 +81,8 @@ A crate counts once per license in its expression. `BSD-2-Clause`, `BSL-1.0` and
 | `zizmor --offline .github/` | No findings (local run) |
 | actionlint 1.7.12 | No findings (local run) |
 | `bash scripts/ci/check-architecture.sh` | Passed (local run) |
-| Every CI job on GitHub-hosted runners | Not tested (pending CI): the maintainer pushes the branch; no workflow has run yet |
-| Required status checks in the `main` ruleset | Not enabled yet, by design (enable only after the first green run) |
+| Every CI job on GitHub-hosted runners | All green (CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| Required status checks in the `main` ruleset | Not enabled yet, by design (enable only after the first green run; the first all-green run was on 2026-12-02, and enabling the checks is the maintainers' decision) |
 
 ## Consequences
 
