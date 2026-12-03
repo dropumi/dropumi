@@ -235,6 +235,9 @@ final class UIStateTests: XCTestCase {
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
+        // The system search field takes keyboard focus a moment after the tap;
+        // typing before the keyboard is up fails ("no keyboard focus").
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         search.typeText("zzz")
         XCTAssertTrue(app.staticTexts["No transfers match"].waitForExistence(timeout: 5))
         app.buttons["transfers.clearFilters"].tap()
