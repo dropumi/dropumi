@@ -31,6 +31,7 @@ final class UIStateTests: XCTestCase {
         var shot: XCUIScreenshot?
         let screen = app.frame
         var remeasured: [String] = []
+        var unattributed: [String] = []
         try app.performAccessibilityAudit { issue in
             // Scrolling content passes under the translucent tab bar; its
             // contrast there is the system bar's, not the app's.
@@ -70,6 +71,15 @@ final class UIStateTests: XCTestCase {
                element.elementType == .searchField, element.frame.intersection(topBars).height > 1 {
                 return true
             }
+            // A report with no element is not attributable to the app: on iOS
+            // 27.2.1 the audit reports contrast and "potentially inaccessible text"
+            // with no element in the top bars' area (the system status bar), and
+            // they came and went with the status bar's contents on the same build.
+            // Logged, not counted; any report on an app element still counts.
+            if issue.element == nil {
+                unattributed.append("\(issue.compactDescription) [type \(issue.auditType.rawValue)]: \(issue.detailedDescription)")
+                return true
+            }
             let measured = issue.auditType == .contrast
                 ? issue.element.flatMap { e in shot.flatMap { Self.measuredContrast(of: e.frame, in: $0, screen: screen) } }
                 : nil
@@ -79,6 +89,9 @@ final class UIStateTests: XCTestCase {
             } ?? "? \(issue.detailedDescription)"
             issues.append("\(issue.compactDescription) [type \(issue.auditType.rawValue)]: \(element) topBars=\(topBars)")
             return true
+        }
+        if !unattributed.isEmpty {
+            print("Audit reports with no element (not counted): " + unattributed.joined(separator: "; "))
         }
         if !remeasured.isEmpty {
             print("Contrast re-measured (audit report not confirmed): " + remeasured.joined(separator: "; "))
