@@ -233,6 +233,7 @@ local run"). No platform is ever labelled "supported".
 | iPhone 15, iPad Air (5th generation), the Mac on a LAN | Device matrix | Not tested (run 2026-10-18-01 recorded automated tests only) |
 | Android app | Milestone 2c | Not tested (no app yet) |
 | GitHub runner `xcode-27` (image `xcode-27-arm64/20261123.0387`, Xcode 27.2), job `apple (app)` | Package tests, iOS simulator app tests (hosted tests and 27 UI state tests on the iPhone 17 simulator), unsigned macOS build | Automated test passed (iOS simulator in CI, CI run 47047838496 at `996e929`, 2026-12-03); UI state tests use the fake core. The audit's Dynamic Type reports on the pairing screen were re-measured at the largest accessibility size and every reported element grew (for example 'Stop' 52 → 73 pt), so they did not fail the job |
+| GitHub runner `xcode-27`, job `apple (app)`, since 2026-12-03 (later) | The UI state tests (fake core) are no longer run in CI (ADR-0012, Tests); the job runs the package tests, the app's hosted tests and the builds. The UI state tests run on real devices with `scripts/apple/ui-tests.sh` before a release | UI state tests in CI: Not tested (by design). On devices: see the iPhone and Mac rows and the run files |
 | Browser companion | Proposal and research prototype only ([ADR-0011](adr/0011-browser-companion.md)) | Not tested |
 
 Other local checks on the same machine: `cargo +1.89.0 check --workspace --all-targets --all-features --locked`

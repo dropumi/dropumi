@@ -242,8 +242,10 @@ jobs:
         env: { LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1" }
         run: swift test --package-path apps/apple/DropumiKit
 
-  # The Apple apps (ADR-0012): the package tests, the app's hosted tests and the
-  # UI state tests (fake core) on an iOS simulator, and an unsigned macOS build.
+  # The Apple apps (ADR-0012): the package tests, the app's hosted tests on an
+  # iOS simulator, and an unsigned macOS build. The UI state tests (fake core)
+  # are not run here: they run on real devices before a release
+  # (scripts/apple/ui-tests.sh; ADR-0012, ADR-0016).
   # Not a required check. Needs Xcode 27; without it the job fails loudly instead
   # of testing with another Xcode (gate G5). xcodegen comes from its GitHub
   # release, checked against a pinned SHA-256. The macOS UI tests need UI
@@ -292,10 +294,11 @@ jobs:
         run: swift test --package-path apps/apple/DropumiKit
       - name: Generate the Xcode project
         run: cd apps/apple && xcodegen generate
-      - name: App tests on the iOS simulator (hosted and UI state tests)
+      - name: App tests on the iOS simulator (hosted tests)
         run: |
           xcodebuild test -project apps/apple/Dropumi.xcodeproj -scheme Dropumi-iOS \
-            -destination "platform=iOS Simulator,name=${SIMULATOR}" -derivedDataPath apps/apple/build
+            -destination "platform=iOS Simulator,name=${SIMULATOR}" -derivedDataPath apps/apple/build \
+            -skip-testing:DropumiUITests
       - name: macOS app builds (unsigned)
         run: |
           xcodebuild build -project apps/apple/Dropumi.xcodeproj -scheme Dropumi-macOS \
