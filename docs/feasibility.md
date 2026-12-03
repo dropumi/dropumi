@@ -219,27 +219,27 @@ Whether iOS 27 shipped these features, and whether they apply outside the EU, is
 
 ## 9. Implementation status this milestone
 
-These labels describe Dropumi's own code and evidence, not vendor documentation. CI has not run yet: every GitHub-hosted runner row stays **Not tested (pending CI)** until its job is green. Runner image versions are listed in [`testing.md`](testing.md).
+These labels describe Dropumi's own code and evidence, not vendor documentation. The GitHub-hosted runner rows record the first all-green run (CI run 46981092013 at `3d73a67`, 2026-12-02). Runner image versions are listed in [`testing.md`](testing.md).
 
 **Platforms and targets.**
 
 | Target | What exists | Label | Evidence |
 |---|---|---|---|
 | macOS 27 arm64 (maintainer development machine, Apple M4 Pro, Rust 1.99.0) | `dropumi` CLI; full workspace test suite, including the two-process e2e suite on loopback (`127.0.0.1`) | **Automated test passed (CLI, loopback, local run)** | Full workspace test run: 224 passed, 0 failed, 1 ignored (the opt-in mDNS test). The e2e suite (37 tests, plus the ignored mDNS test) passed 3 times in a row, 31.61 to 31.73 s per run. The same suite passed in a Debian 12 aarch64 container (225 tests, including the Linux-only bounded-memory test). |
-| Linux x86_64 (CI `ubuntu-latest`, Ubuntu 24.04) | Same CLI and test suite | **Not tested (pending CI)** | After a green `test (ubuntu-latest)` job: "Automated test passed (CLI, loopback, CI image)" |
-| macOS arm64 (CI `macos-latest`, macOS 26) | Same | **Not tested (pending CI)** | Same, for `test (macos-latest)` |
-| Windows x64 (CI `windows-latest`, Windows Server 2025) | Same | **Not tested (pending CI)** | Same, for `test (windows-latest)` |
+| Linux x86_64 (CI `ubuntu-latest`, Ubuntu 26.04.1) | Same CLI and test suite | **Automated test passed (CLI, loopback, CI)** | `test (ubuntu-latest)`: 261 passed, 0 failed, 1 ignored (CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| macOS arm64 (CI `xcode-27`: GitHub's hosted image with Xcode 27 on macOS 27, actions/runner-images#15397) | Same | **Automated test passed (CLI, loopback, CI)** | `test (xcode-27)` on macOS 27.0.1: 260 passed, 0 failed, 1 ignored (CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| Windows x64 (CI `windows-latest`, Windows Server 2025) | Same | **Automated test passed (CLI, loopback, CI)** | `test (windows-latest)`: 241 passed, 0 failed, 1 ignored (CI run 46981092013 at `3d73a67`, 2026-12-02) |
 | Windows x86_64 `x86_64-pc-windows-gnu` (cross-compiled with MinGW in a Debian 12 container on the maintainer machine) | Whole workspace, all targets | **Build verified only (cross-compiled and linked; not run)** | `cargo clippy -D warnings` (both feature sets) clean and `cargo build --all-targets --all-features` linked. Nothing was run. |
-| Android `aarch64-linux-android` | Core library crates only (`dropumi-domain`, `-protocol`, `-application`, `-infra`, `--no-default-features`); no CLI, no app | **Build verified only (core library crates; no app, not run)** | Built locally with NDK 27.1 clang. Nothing was linked into an app or run on a device. CI job `build (aarch64-linux-android)`: Not tested (pending CI). |
-| iOS `aarch64-apple-ios` | Same | **Build verified only (core library crates; no app, not run)** | Built locally with the Xcode 27 SDK. Nothing was linked into an app or run on a device. CI job `build (aarch64-apple-ios)`: Not tested (pending CI). |
+| Android `aarch64-linux-android` | Core library crates only (`dropumi-domain`, `-protocol`, `-application`, `-infra`, `--no-default-features`); no CLI, no app | **Build verified only (core library crates; no app, not run)** | Built locally with NDK 27.1 clang. Nothing was linked into an app or run on a device. CI job `build (aarch64-linux-android)`: green (CI run 46981092013 at `3d73a67`, 2026-12-02). |
+| iOS `aarch64-apple-ios` | Same | **Build verified only (core library crates; no app, not run)** | Built locally with the Xcode 27 SDK. Nothing was linked into an app or run on a device. CI job `build (aarch64-apple-ios)`: green (CI run 46981092013 at `3d73a67`, 2026-12-02). |
 | Real multi-device LAN or Wi-Fi | — | **Not tested** | No device lab in this milestone. The e2e tests above ran both peers on one machine. |
 
 **Features** (any platform):
 
 | Feature | Status |
 |---|---|
-| Authenticated, encrypted transfer over TCP with a manual address (`--to host:port`), SAS pairing, manual trust | Implemented in the CLI. **Automated test passed (CLI, loopback, local run)** on macOS 27 arm64; GitHub runners: **Not tested (pending CI)**. |
-| mDNS discovery (`mdns` cargo feature, on by default in the CLI; `_dropumi._tcp`) | Implemented in the CLI. **Automated test passed (opt-in, loopback, local run on macOS 27)**: `mdns_discover_and_send_by_fingerprint` with `DROPUMI_TEST_MDNS=1`. CI job `mdns-e2e (experimental)` on `ubuntu-latest`: **Not tested (pending CI, experimental job)**. Multicast on a real LAN: **Not tested**. |
+| Authenticated, encrypted transfer over TCP with a manual address (`--to host:port`), SAS pairing, manual trust | Implemented in the CLI. **Automated test passed (CLI, loopback, local run)** on macOS 27 arm64; GitHub runners (Ubuntu 26.04.1 x64, macOS 27.0.1 arm64, Windows Server 2025 x64): **Automated test passed (CLI, loopback, CI)** (CI run 46981092013, 2026-12-02). |
+| mDNS discovery (`mdns` cargo feature, on by default in the CLI; `_dropumi._tcp`) | Implemented in the CLI. **Automated test passed (opt-in, loopback, local run on macOS 27)**: `mdns_discover_and_send_by_fingerprint` with `DROPUMI_TEST_MDNS=1`. CI job `mdns-e2e (experimental)` on `ubuntu-latest` (Ubuntu 26.04.1): **Automated test passed (opt-in, loopback, experimental CI job)** (CI run 46981092013, 2026-12-02). Multicast on a real LAN: **Not tested**. |
 | BLE, Wi-Fi Direct, Wi-Fi Aware, Apple peer-to-peer Wi-Fi, hotspot, QR pairing | **Not implemented** |
 | Share integrations, tray/menu bar, notifications, background receiver, start at login | **Not implemented** |
 | Desktop and mobile UIs, FFI bindings, web companion | **Not implemented** |

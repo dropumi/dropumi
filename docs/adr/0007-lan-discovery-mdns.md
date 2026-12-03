@@ -58,7 +58,7 @@
 |---|---|
 | Unit tests `txt_parse_valid`, `txt_rejects_bad_fp_hint`, `txt_sanitizes_name_64b`, `rank_candidates_order`, `listener_falls_back_to_ephemeral_when_port_busy` | Automated test passed (local run, macOS 27 arm64) |
 | `discovery::mdns_discover_and_send_by_fingerprint` | Automated test passed (opt-in, loopback, local run on macOS 27) |
-| Same test on the Ubuntu 24.04 x64 runner (`ubuntu-latest`) | Not tested (pending CI, experimental job); no CI job runs it on macOS or Windows runners |
+| Same test on the Ubuntu 26.04.1 x64 runner (`ubuntu-latest`) | Automated test passed (opt-in, loopback, experimental CI job, CI run 46981092013 at `3d73a67`, 2026-12-02); no CI job runs it on macOS or Windows runners |
 | Discovery between two devices on a real LAN | Not tested |
 | Discovery latency | Not measured (the benchmark found the device within its 5,000 ms browse window but does not report latency) |
 

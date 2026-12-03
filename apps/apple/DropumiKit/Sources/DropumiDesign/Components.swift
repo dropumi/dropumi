@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 
 // MARK: Buttons
 
-/// Accent fill, pill shape: the main action of a screen.
+/// Accent fill (`accentFill`), pill shape: the main action of a screen.
 public struct PrimaryPillButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     public init() {}
@@ -21,7 +21,7 @@ public struct PrimaryPillButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 52)
             .padding(.horizontal, 14)
-            .background(Capsule().fill(DS.accent.opacity(isEnabled ? 1 : 0.4)))
+            .background(Capsule().fill(DS.accentFill.opacity(isEnabled ? 1 : 0.4)))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }

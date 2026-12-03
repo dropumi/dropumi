@@ -86,6 +86,7 @@ class TokensTest {
                 accent = md("accent"),
                 accentSoft = md("accent-soft"),
                 accentText = md("accent-text"),
+                accentFill = md("accent-fill"),
                 ring = md("ring"),
                 onAccent = md("on-accent"),
                 success = md("success"),
@@ -126,6 +127,9 @@ class TokensTest {
             assertContrast(4.5, p.textSecondary, p.surface, "$mode textSecondary on surface")
             assertContrast(4.5, p.accentText, p.accentSoft, "$mode accentText on accentSoft")
             assertContrast(4.5, p.accentText, p.surface, "$mode accentText on surface")
+            // Primary buttons, the selected chip and the badge: text on accentFill
+            // (white on light accent measured 4.1:1 in the iOS audit).
+            assertContrast(4.5, p.onAccent, p.accentFill, "$mode onAccent on accentFill")
         }
         assertContrast(4.5, DSReceive.muted, DSReceive.background, "muted on navy")
         assertContrast(4.5, DSReceive.muted, DSReceive.card, "muted on the navy card")

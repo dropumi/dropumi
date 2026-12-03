@@ -66,7 +66,7 @@ A crate counts once per license in its expression. `BSD-2-Clause`, `BSL-1.0` and
 
 **Dependabot.** Ecosystems `cargo` and `github-actions`, weekly on Monday 05:00 UTC, grouped updates, a 7-day cooldown (14 days for cargo semver-major updates), at most 5 open cargo PRs, Conventional Commit prefixes `chore` and `ci`. The actionlint image digest is updated by hand, following `docs/development.md`.
 
-**Required status checks.** Added to the `main` ruleset by a maintainer **only after** they are green on the first pull request, with names exactly matching the jobs: `fmt`, `clippy`, `docs`, `test (ubuntu-latest)`, `test (macos-latest)`, `test (windows-latest)`, `msrv`, `architecture`, `build (aarch64-linux-android)`, `build (aarch64-apple-ios)`, `cargo-deny (advisories)`, `cargo-deny (bans licenses sources)`, `zizmor`, `actionlint`, `CodeQL (actions)`, `CodeQL (rust)`. `mdns-e2e (experimental)` and `scheduled advisories` are never required.
+**Required status checks.** Added to the `main` ruleset by a maintainer **only after** they are green on the first pull request, with names exactly matching the jobs: `fmt`, `clippy`, `docs`, `test (ubuntu-latest)`, `test (xcode-27)`, `test (windows-latest)`, `msrv`, `architecture`, `build (aarch64-linux-android)`, `build (aarch64-apple-ios)`, `cargo-deny (advisories)`, `cargo-deny (bans licenses sources)`, `zizmor`, `actionlint`, `CodeQL (actions)`, `CodeQL (rust)`. `mdns-e2e (experimental)` and `scheduled advisories` are never required.
 
 **Releases.** A future release workflow is separate from PR CI and is the only place signing secrets may exist.
 
@@ -81,8 +81,8 @@ A crate counts once per license in its expression. `BSD-2-Clause`, `BSL-1.0` and
 | `zizmor --offline .github/` | No findings (local run) |
 | actionlint 1.7.12 | No findings (local run) |
 | `bash scripts/ci/check-architecture.sh` | Passed (local run) |
-| Every CI job on GitHub-hosted runners | Not tested (pending CI): the maintainer pushes the branch; no workflow has run yet |
-| Required status checks in the `main` ruleset | Not enabled yet, by design (enable only after the first green run) |
+| Every CI job on GitHub-hosted runners | All green (CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| Required status checks in the `main` ruleset | Not enabled yet, by design (enable only after the first green run; the first all-green run was on 2026-12-02, and enabling the checks is the maintainers' decision) |
 
 ## Consequences
 
