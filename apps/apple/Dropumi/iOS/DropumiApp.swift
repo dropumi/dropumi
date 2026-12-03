@@ -10,6 +10,7 @@ import SwiftUI
 
 @main
 struct DropumiApp: App {
+    @UIApplicationDelegateAdaptor(MenuAppDelegate.self) private var menuDelegate
     @State private var loader = AppLoader()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -21,6 +22,13 @@ struct DropumiApp: App {
         WindowGroup {
             RootView(loader: loader)
                 .task { await loader.load() }
+                .onAppear {
+                    // ⌘O, from the main menu (MainMenu.swift).
+                    menuDelegate.sendFiles = { [router = loader.router] in
+                        router.openSend()
+                        router.requestFilePicker = true
+                    }
+                }
         }
         .commands { DropumiCommands(router: loader.router) }
         // `initial`: a scene that connects already in the background is seen too.
