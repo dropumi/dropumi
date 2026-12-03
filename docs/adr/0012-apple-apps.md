@@ -65,6 +65,15 @@
 - **Tests (D11).**
   - Tests use temporary folders and their own settings (DEBUG only), never the real identity.
   - UI state tests run the app on a fake core, compiled into Debug builds only.
+  - **Since 2026-12-03, the UI state tests are not part of CI.**
+    - CI runs the functional tests: the package tests, the app's hosted tests, and the builds. Dropumi's purpose is
+      sending and receiving between platforms, and the core and binding suites test that on every OS.
+    - The UI state tests run on real hardware with `scripts/apple/ui-tests.sh`, on an iPhone and on the Mac, before
+      a release (ADR-0016). This includes the consent and code-screen tests: a press that starts before a button
+      arms never answers.
+    - Why: on GitHub's hosted simulator they failed for reasons outside the code. The simulator could not launch
+      the app, the test runner crashed, and UI queries took about 30 s (runs 47085523769 and 47085628926).
+    - A change to the consent or code screens must run them before its pull request is merged.
   - An opt-in harness drives the app's real core inside an app-hosted XCTest against the real CLI.
 - **Build checks.**
   - The XCFramework is stamped with a hash of the Rust sources it was built from; Xcode refuses a stale one and never runs cargo itself.
@@ -111,7 +120,7 @@
 - macOS UI state tests (15): Automated test passed (macOS 27.0.1 arm64, local run, 2026-10-18).
 - Bonjour interop: Automated test passed (the sandboxed Mac app and an iPhone 15, each against the CLI, local run, 2026-10-18).
 - Device matrix (iPhone 15, iPad Air 5, the Mac on a LAN, by hand): Not tested.
-- CI job `apple (app)`: Automated test passed (iOS simulator in CI, CI run 47047838496 at `996e929`, 2026-12-03): package tests, the hosted app tests and 27 UI state tests (fake core) on the iPhone 17 simulator with Xcode 27.2, and the unsigned macOS build. It still fails loudly without Xcode 27 (gate G5).
+- CI job `apple (app)`: Automated test passed (iOS simulator in CI, CI run 47047838496 at `996e929`, 2026-12-03): package tests, the hosted app tests and 27 UI state tests (fake core) on the iPhone 17 simulator with Xcode 27.2, and the unsigned macOS build. It still fails loudly without Xcode 27 (gate G5). Since 2026-12-03 the job no longer runs the UI state tests (see Tests, D11).
 
 **Privacy manifests**
 - Checked against the symbols a Release build imports (`nm -u`):
