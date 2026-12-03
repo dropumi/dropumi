@@ -63,6 +63,9 @@ TestFlight internal testing and Google Play internal testing, invited testers on
 3. **Device evidence:** on the release commit, `Automated test passed` on at least one real device per shipped OS,
    using the interop lanes (`scripts/android/interop.sh`, `scripts/apple/interop.sh apple_macos_`,
    `apple_ios_device_`) and the device-to-device lane (`scripts/devices/interop.sh`).
+   The UI state tests also pass on real hardware on the release commit, because CI runs only the functional tests:
+   `scripts/apple/ui-tests.sh --iphone <UDID> --mac` and `scripts/android/ui-tests.sh` on a real phone. They include
+   the consent and code-screen tests.
 4. **Known issues:** listed in the beta notes, each with its evidence and workaround: no background receiving on
    Android, the unexplained timeout, and anything new.
 5. **Signing:** release signing keys exist, are stored outside the repository, and two maintainers can reach them.
