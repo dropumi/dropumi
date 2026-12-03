@@ -34,7 +34,8 @@ These are the colour variables in `dropumi-ui.pen`. Use them by name, never the 
 | `accent` | `#0E8A9B` | `#3CC4D4` | primary buttons, links, selected state |
 | `accent-soft` | `#D6EEF2` | `#123A4C` | selected tab, tiles, "Send" pills, drop zone |
 | `ring` | `#0E94A640` | `#3CC4D440` | radar rings, drop-zone outline (25% alpha) |
-| `on-accent` | `#FFFFFF` | `#06111F` | text and icons on `accent` |
+| `accent-fill` | `#0B6E7C` | `#3CC4D4` | fills behind `on-accent` text: primary buttons, a selected chip (about 5.9:1 with white in light mode) |
+| `on-accent` | `#FFFFFF` | `#06111F` | text and icons on `accent-fill` |
 | `success` | `#1E9E6A` | `#4FD3A0` | visible dot, completed transfers, toggles |
 | `danger` | `#C93B3B` | `#FF8080` | destructive actions (defined, not yet used) |
 | `navy` | `#0B1F3A` | `#0B1F3A` | fixed brand navy, the same in both themes |
@@ -53,7 +54,7 @@ Used only on the full-screen **Receive** screen on mobile (always navy) and on t
 
 ### Contrast notes
 
-- `accent` light (`#0E8A9B`) on white is about 4.1:1. Use it for bold or large text and controls, not for small body copy.
+- `accent` light (`#0E8A9B`) on white is about 4.1:1. Use it for icons, controls and large text, not for small body copy. White text on `accent` is also about 4.1:1, below WCAG AA for the 16 pt button label (the iOS accessibility audit measured 4.1:1), so text sits on `accent-fill` (`#0B6E7C`, about 5.9:1 with white). Added 2026-12-03; the `.pen` file does not have `accent-fill` yet.
 - `text-secondary` is for captions of 12 px and up on `bg` or `surface`.
 - On dark, use `accent` (`#3CC4D4`) with `on-accent` (`#06111F`) text, which is high contrast.
 
@@ -95,7 +96,7 @@ Used only on the full-screen **Receive** screen on mobile (always navy) and on t
 - **Radar:** your device at the centre (navy circle with the reversed logo), three concentric `ring` circles, and nearby devices as white avatar discs on the rings. It echoes the logo ripples.
 - **Device row:** a tinted avatar disc, name and meta, and a "Send" pill (`accent-soft` fill, `accent` text).
 - **File row:** a rounded tile with a type icon, name and size, and a trailing action.
-- **Primary button:** `accent` fill, `on-accent` text, pill shape.
+- **Primary button:** `accent-fill` fill, `on-accent` text, pill shape.
 - **Segmented control:** a `surface-2` track with a `surface` selected segment.
 - **Toggle:** 44 × 26 (desktop) or 48 × 28 (mobile); on = `accent`, off = `border`.
 - **Progress bar:** an 8 px `surface-2` track with an `accent` fill.
