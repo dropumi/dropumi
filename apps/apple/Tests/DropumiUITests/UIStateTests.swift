@@ -282,11 +282,13 @@ final class UIStateTests: XCTestCase {
     }
 
     /// Taps Pair next to Maya's iPhone once this device is ready to pair.
+    /// The waits are long because a slow simulator took over 10 s to show the
+    /// countdown after launch.
     @MainActor
     private func askMaya(_ app: XCUIApplication) {
         let pair = pairButton(app, "Maya's iPhone")
-        XCTAssertTrue(pair.waitForExistence(timeout: 10))
-        XCTAssertTrue(countdown(app).waitForExistence(timeout: 10))
+        XCTAssertTrue(pair.waitForExistence(timeout: 30))
+        XCTAssertTrue(countdown(app).waitForExistence(timeout: 30))
         pair.tap()
     }
 
@@ -529,9 +531,11 @@ final class UIStateTests: XCTestCase {
     // answer shows as the prompt going away. The arming delay is made longer
     // (never shorter) so that the press reliably starts inside it; each test
     // has a positive control showing that an answer does close the prompt.
+    // On CI's simulator, more than 4 s passed between seeing the disabled
+    // button and the press starting, so the margin is 15 s.
 
-    private let armDelayMs = 4_000
-    private let holdPastArming: TimeInterval = 6
+    private let armDelayMs = 15_000
+    private let holdPastArming: TimeInterval = 18
 
     @MainActor
     private func launchArming(_ scenario: String) -> XCUIApplication {
