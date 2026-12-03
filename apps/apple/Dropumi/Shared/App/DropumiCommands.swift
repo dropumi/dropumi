@@ -10,11 +10,15 @@ struct DropumiCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            #if os(macOS)
+            // On iPhone and iPad, Send Files… (⌘O) replaces UIKit's Open
+            // menu instead (MainMenu.swift): a second ⌘O conflicted with it.
             Button("Send Files…") {
                 router.openSend()
                 router.requestFilePicker = true
             }
             .keyboardShortcut("o")
+            #endif
             Button("Pair a Device…") { router.openPairing() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
         }
