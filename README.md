@@ -26,15 +26,15 @@ Milestone 2 is in progress: `dropumi-ffi`, the bridge the native apps use (Swift
 |---|---|
 | macOS 27 arm64 (maintainer machine) | Automated test passed (CLI, loopback, local run) |
 | Linux aarch64 (Debian 12 container on the maintainer machine) | Automated test passed (CLI, loopback, local run) |
-| Ubuntu 24.04 x64 (GitHub runner) | Not tested (pending CI) |
-| macOS 26 arm64 (GitHub runner) | Not tested (pending CI) |
-| Windows Server 2025 x64 (GitHub runner) | Not tested (pending CI) |
+| Ubuntu 26.04.1 x64 (GitHub runner) | Automated test passed (CLI, loopback, CI) |
+| macOS 27.0.1 arm64 (GitHub runner `xcode-27`) | Automated test passed (CLI, loopback, CI) |
+| Windows Server 2025 x64 (GitHub runner) | Automated test passed (CLI, loopback, CI) |
 | Windows x86_64 (`x86_64-pc-windows-gnu`, cross-compiled and linked in the Linux container) | Build verified only (not run) |
 | Android aarch64 | Build verified only (core library crates; no app, not run) |
 | iOS aarch64 | Build verified only (core library crates; no app, not run) |
 | Real multi-device Wi-Fi (an iPhone 15's app core and the CLI on a Mac) | Automated test passed (opt-in interop tests, local run); manual device tests Not tested |
 | mDNS discovery, macOS 27 arm64 | Automated test passed (opt-in, loopback, local run on macOS 27) |
-| mDNS discovery, Ubuntu 24.04 x64 (GitHub runner) | Not tested (pending CI, experimental job) |
+| mDNS discovery, Ubuntu 26.04.1 x64 (GitHub runner) | Automated test passed (opt-in, loopback, experimental CI job) |
 | App bridge (`dropumi-ffi`), Swift and Kotlin bindings, macOS 27 arm64 host | Automated test passed (bindings on the host, loopback, local run) |
 | App bridge for iOS devices, the iOS simulator and Android arm64-v8a | Build verified only (library; no app, not run) |
 | Apple app, iOS 27.0 simulator and macOS 27 arm64 | Automated test passed (app tests and the app's core against the CLI on loopback, local run); UI state tests on a fake core |
