@@ -111,7 +111,7 @@
 - macOS UI state tests (15): Automated test passed (macOS 27.0.1 arm64, local run, 2026-10-18).
 - Bonjour interop: Automated test passed (the sandboxed Mac app and an iPhone 15, each against the CLI, local run, 2026-10-18).
 - Device matrix (iPhone 15, iPad Air 5, the Mac on a LAN, by hand): Not tested.
-- CI job `apple (app)`: Not tested (pending CI; fails loudly without Xcode 27, gate G5).
+- CI job `apple (app)`: Automated test passed (iOS simulator in CI, CI run 47047838496 at `996e929`, 2026-12-03): package tests, the hosted app tests and 27 UI state tests (fake core) on the iPhone 17 simulator with Xcode 27.2, and the unsigned macOS build. It still fails loudly without Xcode 27 (gate G5).
 
 **Privacy manifests**
 - Checked against the symbols a Release build imports (`nm -u`):
