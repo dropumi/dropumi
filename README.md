@@ -24,15 +24,15 @@ Milestone 1 provides the Rust core, protocol v1 (draft) and the `dropumi` comman
 |---|---|
 | macOS 27 arm64 (maintainer machine) | Automated test passed (CLI, loopback, local run) |
 | Linux aarch64 (Debian 12 container on the maintainer machine) | Automated test passed (CLI, loopback, local run) |
-| Ubuntu 24.04 x64 (GitHub runner) | Not tested (pending CI) |
-| macOS 26 arm64 (GitHub runner) | Not tested (pending CI) |
-| Windows Server 2025 x64 (GitHub runner) | Not tested (pending CI) |
+| Ubuntu 26.04.1 x64 (GitHub runner) | Automated test passed (CLI, loopback, CI) |
+| macOS 27.0.1 arm64 (GitHub runner `xcode-27`) | Automated test passed (CLI, loopback, CI) |
+| Windows Server 2025 x64 (GitHub runner) | Automated test passed (CLI, loopback, CI) |
 | Windows x86_64 (`x86_64-pc-windows-gnu`, cross-compiled and linked in the Linux container) | Build verified only (not run) |
 | Android aarch64 | Build verified only (core library crates; no app, not run) |
 | iOS aarch64 | Build verified only (core library crates; no app, not run) |
 | Real multi-device LAN | Not tested |
 | mDNS discovery, macOS 27 arm64 | Automated test passed (opt-in, loopback, local run on macOS 27) |
-| mDNS discovery, Ubuntu 24.04 x64 (GitHub runner) | Not tested (pending CI, experimental job) |
+| mDNS discovery, Ubuntu 26.04.1 x64 (GitHub runner) | Automated test passed (opt-in, loopback, experimental CI job) |
 | Desktop and mobile apps | Not implemented |
 
 - "Loopback" means both devices were two `dropumi` processes on one machine, talking over `127.0.0.1`.

@@ -244,7 +244,7 @@ runs; whole-process peak RSS from `/usr/bin/time -l`):
 The 256 MiB transfer peaked at 4,416 KiB (sender) and 4,400 KiB (receiver), so file content is streamed, not buffered whole. Why the
 many-files workload peaks 1,696 KiB (sender) and 2,320 KiB (receiver) higher was not investigated. The Linux-only e2e test
 `transfer::bounded_memory_independent_of_size` checks that the receiver's peak grows by less than 16 MiB between a
-16 MiB and a 256 MiB transfer; it passed in a Debian 12 aarch64 container (local run) and is pending CI on `ubuntu-latest`.
+16 MiB and a 256 MiB transfer; it passed in a Debian 12 aarch64 container (local run) and in CI on Ubuntu 26.04.1 x64.
 No memory figures were measured on Windows, Linux or mobile.
 
 ## 8. Errors

@@ -14,7 +14,7 @@ How Dropumi is tested, how to run the tests, and exactly what has been verified 
 | Scripted terminal-mode smoke test | Passed on macOS 27 arm64 and in the Debian 12 aarch64 container (as root). A script (not in the repository) ran two `dropumi` processes, each on its own pseudo-terminal, and typed the answers: pairing with matching codes; a `y` typed before the first prompt did not answer it (the `n` typed at the prompt rejected the offer); a trusted transfer with equal SHA-256; `receive --accept trusted` without a prompt; Ctrl-C (exit 130); and a second Ctrl-C exiting at once while a silent connection held the graceful shutdown. A second script showed stray input answering a prompt in 5 of 5 tries before the terminal flush (macOS only: one run on the code without the flush) and in 0 of 5 after it (macOS and the container), both for a line typed before the first prompt and for a partial line typed before a later prompt |
 | Linux, full workspace suite | **225 passed, 0 failed, 1 ignored** in a Debian 12 (bookworm) aarch64 container (Docker on the same machine, Rust 1.99.0, non-root user, `--no-fail-fast`), including the Linux-only `transfer::bounded_memory_independent_of_size` |
 | Windows target | For `x86_64-pc-windows-gnu`, with MinGW in the Linux container image: `cargo clippy --workspace --all-targets -D warnings` (both feature sets) clean, and `cargo build --workspace --all-targets --all-features` compiled and linked. Nothing was run |
-| GitHub Actions CI | **Not run yet.** The maintainer pushes the branch; every runner row below stays "Not tested (pending CI)" until its job is green. |
+| GitHub Actions CI | **All jobs green** (CI run 46981092013 at `3d73a67`, 2026-12-02, Rust 1.100.1; MSRV job Rust 1.89.0). Workspace tests: Ubuntu 26.04.1 x64 **261 passed, 0 failed, 1 ignored**; macOS 27.0.1 arm64 **260 passed, 0 failed, 1 ignored**; Windows Server 2025 x64 **241 passed, 0 failed, 1 ignored**. Windows runs fewer tests than Unix. The runner rows below name the image of each job. |
 
 Automated tests run both peers on one machine over loopback (`127.0.0.1`). Nothing has been tested between two real
 devices.
@@ -83,8 +83,8 @@ The counts above are from macOS. Some tests compile only on certain targets:
 | `store::identity_file::tests::{reset_with_insecure_device_file_keeps_the_key, reset_without_dir_sync_rotates_the_key}`, `store::trust_file::tests::rejected_merge_is_never_not_durable`, `fs::source::tests::metadata_only_change_is_not_a_source_change` (4 tests; `reset_without_dir_sync_rotates_the_key` and `rejected_merge_is_never_not_durable` skip themselves when run as root) | Unix | Ran on macOS 27.0.1 (included in the 258 of 2026-10-15, not as root) |
 | `config::not_durable_changes_are_applied_with_a_warning` (e2e; skips itself where a 0300 directory can still be opened, for example as root) | Unix | Ran on macOS 27.0.1 (included in the 258, not as root; a separate run with the skip branch made to panic passed, so the skip was not taken) |
 | `policy::ctrl_c_exits_130` (e2e; sends SIGINT with `kill`) | Unix | Ran on macOS 27 (included in the 224) |
-| `fs::finalize::tests::{transient_access_denied_retried, windows_persistent_denied_fails_without_placeholder}` | Windows | Compiled and linked for `x86_64-pc-windows-gnu`; not run (pending CI) |
-| `transfer::bounded_memory_independent_of_size` (e2e; receiver peak `VmHWM` must grow by less than 16 MiB between a 16 MiB and a 256 MiB transfer) | Linux | Passed in the Debian 12 aarch64 container run; pending CI on `ubuntu-latest` |
+| `fs::finalize::tests::{transient_access_denied_retried, windows_persistent_denied_fails_without_placeholder}` | Windows | Compiled and linked for `x86_64-pc-windows-gnu`; both passed on Windows Server 2025 x64 in CI (`test (windows-latest)`, CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| `transfer::bounded_memory_independent_of_size` (e2e; receiver peak `VmHWM` must grow by less than 16 MiB between a 16 MiB and a 256 MiB transfer) | Linux | Passed in the Debian 12 aarch64 container run and on Ubuntu 26.04.1 x64 in CI (`test (ubuntu-latest)`, CI run 46981092013 at `3d73a67`, 2026-12-02) |
 
 ## Harness design
 
@@ -143,7 +143,7 @@ Rules:
 | Budget ([`AGENTS.md`](../AGENTS.md) §8) | Limit | Latest recorded |
 |---|---|---|
 | Unit and application tests together | < 30 s | Every non-e2e target reported at most 0.56 s (sum 1.86 s; compile time excluded). In the 242-test run: at most 2.92 s (`dropumi-infra` unit tests, mostly the 40-round trust-store race test), sum 4.45 s. In the 248-test run: at most 2.62 s (the same target), sum 4.06 s. In the 258-test run: at most 2.77 s (the same target), sum 4.26 s |
-| End-to-end suite per OS | < 4 min | 31.61 to 31.73 s on macOS 27 arm64 (3 runs); 30.52 s in the Debian 12 aarch64 container (1 run); other OSes not measured (pending CI) |
+| End-to-end suite per OS | < 4 min | 31.61 to 31.73 s on macOS 27 arm64 (3 runs); 30.52 s in the Debian 12 aarch64 container (1 run). In CI (CI run 46981092013 at `3d73a67`, 2026-12-02): 30.66 s on Ubuntu 26.04.1 x64 (40 passed, 1 ignored), 32.14 s on macOS 27.0.1 arm64 (39 passed, 1 ignored), 32.60 s on Windows Server 2025 x64 (37 passed, 1 ignored) |
 | Any single test | < 60 s | Not measured individually for the default suite; the e2e harness enforces a 60 s deadline per process. The slowest default test, `security::malformed_traffic_matrix`, took about 30 s alone. An opt-in `DROPUMI_TEST_LARGE_MIB=4096` run of `transfer::large_file_streaming` (debug build) passed in 40.07 s; an earlier 4 GiB run on the same machine took 61.12 s, above this budget, so the 4 GiB size can exceed it. The default size is 64 MiB |
 
 ## Status labels
@@ -162,14 +162,14 @@ local run"). No platform is ever labelled "supported".
 | Linux aarch64, Debian 12 (bookworm) container, Docker on the maintainer machine, Rust 1.99.0, non-root | Full workspace test suite (225 passed, including the Linux-only bounded-memory test) | Automated test passed (Linux aarch64 container, loopback, local run) |
 | macOS 27 arm64, same machine | Scripted terminal-mode smoke test (pseudo-terminals; the script is not in the repository) | Automated test passed (scripted terminal-mode run, loopback, local run) |
 | Linux aarch64, Debian 12 container (root), same machine | The same scripted terminal-mode smoke test and the stray-input check | Automated test passed (scripted terminal-mode run, loopback, local run) |
-| Ubuntu 24.04 x64 (GitHub runner `ubuntu-latest`) | `test (ubuntu-latest)` | Not tested (pending CI) |
-| macOS 27 arm64 (GitHub runner `xcode-27`, the hosted Xcode 27 image) | `test (xcode-27)` | Not tested (pending CI) |
-| Windows Server 2025 x64 (GitHub runner `windows-latest`) | `test (windows-latest)` | Not tested (pending CI) |
+| Ubuntu 26.04.1 LTS x64 (GitHub runner `ubuntu-latest`, image `ubuntu26/20261129.15`) | `test (ubuntu-latest)`: 261 passed, 0 failed, 1 ignored | Automated test passed (CLI, loopback, CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| macOS 27.0.1 arm64 (GitHub runner `xcode-27`, image `xcode-27-arm64/20261123.0387`) | `test (xcode-27)`: 260 passed, 0 failed, 1 ignored | Automated test passed (CLI, loopback, CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| Windows Server 2025 Datacenter x64, 10.0.26100 (GitHub runner `windows-latest`, image `win25-vs2026/20261123.321`) | `test (windows-latest)`: 241 passed, 0 failed, 1 ignored | Automated test passed (CLI, loopback, CI run 46981092013 at `3d73a67`, 2026-12-02) |
 | Windows x86_64 (`x86_64-pc-windows-gnu`, cross-compiled with MinGW in the Linux container) | `cargo clippy --all-targets -D warnings` (both feature sets) and `cargo build --all-targets --all-features` (compiled and linked); nothing run | Build verified only (cross-compiled and linked; not run) |
-| MSRV 1.89 (GitHub runner `ubuntu-latest`) | `msrv`: `cargo check` (the same check passed locally with `cargo +1.89.0` on the maintainer machine) | Not tested (pending CI) |
-| Android aarch64 (`aarch64-linux-android`) | Core library crates built locally with NDK 27.1 clang; CI job `build (aarch64-linux-android)` pending. `cargo clippy -p dropumi-infra --all-targets --target aarch64-linux-android -D warnings` (both feature sets) clean. A scratch instrumented test (not committed) on the arm64-v8a emulators API 26, 28 and 36 (Android 8, 9 and 16, macOS host): the config lock first failed with "lock() not supported" (std has no `File::lock` on Android); with the `flock` path, identity creation, trust writes and two receives of the same name (`photo.jpg`, `photo (1).jpg`, bytes equal) passed, with no `SIGSYS` | Build verified only (core library crates); the scratch emulator run is a spike, not a committed test |
-| iOS aarch64 (`aarch64-apple-ios`) | Core library crates built locally with the Xcode 27 SDK; CI job `build (aarch64-apple-ios)` pending | Build verified only (core library crates; no app, not run) |
-| mDNS on a GitHub runner (`mdns-e2e (experimental)`, `ubuntu-latest`, `continue-on-error`) | Opt-in mDNS e2e | Not tested (pending CI, experimental job) |
+| MSRV 1.89 (GitHub runner `ubuntu-latest`, image `ubuntu26/20261122.9`) | `msrv`: `cargo check` with rustc 1.89.0 (the same check passed locally with `cargo +1.89.0` on the maintainer machine) | Build verified only (`cargo check`, CI run 46981092013 at `3d73a67`, 2026-12-02) |
+| Android aarch64 (`aarch64-linux-android`) | Core library crates built locally with NDK 27.1 clang; CI job `build (aarch64-linux-android)` green (CI run 46981092013 at `3d73a67`, 2026-12-02, image `ubuntu26/20261129.15`). `cargo clippy -p dropumi-infra --all-targets --target aarch64-linux-android -D warnings` (both feature sets) clean. A scratch instrumented test (not committed) on the arm64-v8a emulators API 26, 28 and 36 (Android 8, 9 and 16, macOS host): the config lock first failed with "lock() not supported" (std has no `File::lock` on Android); with the `flock` path, identity creation, trust writes and two receives of the same name (`photo.jpg`, `photo (1).jpg`, bytes equal) passed, with no `SIGSYS` | Build verified only (core library crates); the scratch emulator run is a spike, not a committed test |
+| iOS aarch64 (`aarch64-apple-ios`) | Core library crates built locally with the Xcode 27 SDK; CI job `build (aarch64-apple-ios)` green (CI run 46981092013 at `3d73a67`, 2026-12-02, image `xcode-27-arm64/20261123.0387`) | Build verified only (core library crates; no app, not run) |
+| mDNS on a GitHub runner (`mdns-e2e (experimental)`, `ubuntu-latest`, `continue-on-error`) | Opt-in mDNS e2e: `discovery::mdns_discover_and_send_by_fingerprint` | Automated test passed (experimental job, one runner, CI run 46981092013 at `3d73a67`, 2026-12-02, image `ubuntu26/20261122.9`) |
 | Real multi-device LAN or Wi-Fi | Nothing | Not tested |
 | Desktop and mobile apps | Do not exist | Not implemented |
 
@@ -184,9 +184,8 @@ for `dropumi-infra` on `aarch64-linux-android` was clean; in the Linux container
 shellcheck). The macOS checks ran on the final code; the container checks ran on code that differs from it only in one
 comment line of `crates/cli/Cargo.toml`.
 
-**Runner images.** `ubuntu-latest` and `windows-latest` are moving labels, and `xcode-27` is GitHub's hosted Xcode 27 image (macOS jobs moved to it on 2026-12-03: `macos-latest` had no Xcode 27 and often no free runner); the versions above are the
-images they are expected to map to. After CI runs, record the image name and version from each job log here, and only
-for green jobs.
+**Runner images.** `ubuntu-latest` and `windows-latest` are moving labels, and `xcode-27` is GitHub's hosted Xcode 27 image (macOS jobs moved to it on 2026-12-03: `macos-latest` had no Xcode 27 and often no free runner); the images above
+are from the logs of green jobs in CI run 46981092013 at `3d73a67`, 2026-12-02. A later run may use newer images.
 
 **mDNS on hosted runners is UNVERIFIED.** [actions/runner-images#10924](https://github.com/actions/runner-images/issues/10924)
 is an open request to grant the Local Network permission on macOS 15 runners. A comment there from 2026-09-30 reports
@@ -201,8 +200,8 @@ applies to loopback traffic is also UNVERIFIED.
 | OS permission-prompt abstractions (spec §14) | Deferred. The CLI triggers no OS permission prompts; Local Network, Bluetooth and nearby-device permission ports arrive with the platform adapters. The key-file and config-directory permission tests stand in for now. |
 | Real multi-device LAN or Wi-Fi | Not tested. No device lab in this milestone; all automated tests use loopback on one machine. |
 | cargo-fuzz targets and golden handshake vectors | Deferred. Parsers, sanitizers and session machines have proptest coverage (`codec_props`, `session_props`, `filename_props`, `name_props`, `identity_props`, `txt_props`, and `output::tests::terminal_safe_output_is_inert` in the CLI) and the KATs pin fingerprint, commitment, SAS and X25519; there is no cargo-fuzz target and no recorded full-handshake transcript. |
-| Bounded-memory test | Linux only (reads `/proc/<pid>/status`). Passed in a Debian 12 aarch64 container; pending CI on `ubuntu-latest`. It checks the receiver's peak only. The macOS evidence is the measured peak RSS from the loopback benchmark ([`ARCHITECTURE.md`](../ARCHITECTURE.md#7-memory)). |
-| Windows finalization retries | The two Windows-only finalize tests above compile for `x86_64-pc-windows-gnu` but have not run (pending CI). Real antivirus or indexer locks are Not tested. |
+| Bounded-memory test | Linux only (reads `/proc/<pid>/status`). Passed in a Debian 12 aarch64 container and in CI on Ubuntu 26.04.1 x64. It checks the receiver's peak only. The macOS evidence is the measured peak RSS from the loopback benchmark ([`ARCHITECTURE.md`](../ARCHITECTURE.md#7-memory)). |
+| Windows finalization retries | The two Windows-only finalize tests above passed in CI on Windows Server 2025 x64. Real antivirus or indexer locks are Not tested. |
 | Windows temp-file deletion retry (`remove_with_retry`, errors 5 and 32) | No test: it needs a real sharing violation on Windows. |
 | Windows: input typed before a terminal prompt | Not flushed on Windows (flushing the console input buffer needs an unsafe system call), so a line typed before a prompt can answer it there. On Unix the terminal is flushed before every prompt. Not covered by a test in the repository; the Unix behaviour was checked by the scripted runs on macOS 27 arm64 and in the Debian 12 aarch64 container. |
 | Pairing with ignorable messages while waiting for the peer's PairResult | No test: the e2e raw peer cannot pair yet. |
