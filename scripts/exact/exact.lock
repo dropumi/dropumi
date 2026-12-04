@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# The Expo Exact commit the apps build with (ADR-0017). Exact is pre-1.0 with no releases, so the
+# apps pin one commit and apply scripts/exact/patches/ to it. Change both together.
+repository=https://github.com/expo/exact.git
+commit=72ce6332909fc8e2842cb47ba4fae865c91d6dfc
+bun=1.4.2

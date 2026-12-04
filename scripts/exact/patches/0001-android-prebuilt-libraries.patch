@@ -1,0 +1,28 @@
+Exact: prebuilt native libraries and extra ProGuard rules from the app (Android).
+
+Dropumi links its Rust core (libdropumi_ffi.so, and JNA's libjnidispatch.so) into the app. Exact
+builds only its own Rust library into jniLibs and has no setting for an app's prebuilt libraries or
+for keep rules they need in a release build. Two optional Gradle properties add them:
+ORG_GRADLE_PROJECT_extraJniLibs (a jniLibs folder) and ORG_GRADLE_PROJECT_extraProguard (a .pro file).
+Offered upstream (ADR-0017).
+
+diff --git a/host/android/app/build.gradle.kts b/host/android/app/build.gradle.kts
+index 03f150e4..96d1c3a5 100644
+--- a/host/android/app/build.gradle.kts
++++ b/host/android/app/build.gradle.kts
+@@ -113,11 +113,15 @@ android {
+             if (developmentApk) proguardFiles("proguard-development.pro")
+             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+             if (minimumApi < 31) proguardFiles("proguard-legacy.pro")
++            // extra keep rules (ORG_GRADLE_PROJECT_extraProguard).
++            providers.gradleProperty("extraProguard").orNull?.let { proguardFiles(it) }
+             signingConfig = upload ?: signingConfigs.getByName("debug")
+         }
+     }
+     // The app's Rust library (as libexactcanvas.so) and its assets (the reader copies `app/` out of the APK once).
+     sourceSets["main"].jniLibs.directories.add(out.resolve("rust/jniLibs").path)
++    // prebuilt native libraries from outside Exact (ORG_GRADLE_PROJECT_extraJniLibs).
++    providers.gradleProperty("extraJniLibs").orNull?.let { sourceSets["main"].jniLibs.directories.add(it) }
+     sourceSets["main"].assets.directories.add(out.resolve("rust/assets").path)
+     // The icon and banner agent-android.mjs makes from the manifest's `icons` (LLP 1163 D6).
+     sourceSets["main"].res.directories.add(out.resolve("icons/res").path)

@@ -1,0 +1,19 @@
+Exact: let an iOS app show its Documents folder in the Files app.
+
+Dropumi saves received files in the app's Documents folder; UIFileSharingEnabled and
+LSSupportsOpeningDocumentsInPlace make them reachable in Files. Exact has no manifest key for these,
+so EXACT_IOS_FILE_SHARING=1 sets both. Offered upstream (ADR-0017).
+
+diff --git a/host/apple/build.mjs b/host/apple/build.mjs
+index 847bca11..1775d099 100644
+--- a/host/apple/build.mjs
++++ b/host/apple/build.mjs
+@@ -419,6 +419,8 @@ export const infoPlist = (app, device = false, { executable = appleExecutableNam
+   Object.assign(dict, backgroundKeys(ios, reach, id, tv || clip), nfcKeys(ios, tv), startLocation(app), declaredOrigin(app));
+   // The schemes `canOpenURL` may ask about; iOS answers false for any other (`UIApplication.canOpenURL(_:)`)
+   if (ios.queriesSchemes?.length) dict.LSApplicationQueriesSchemes = ios.queriesSchemes;
++  // Show the app's Documents folder in Files.
++  if (!tv && !clip && process.env.EXACT_IOS_FILE_SHARING === '1') Object.assign(dict, { UIFileSharingEnabled: true, LSSupportsOpeningDocumentsInPlace: true });
+   if (!tv && !clip) Object.assign(dict, alternativeNames(ios));
+   // @ref LLP 1096 D8 — the audio session's category, which ExactKit's one owner reads.
+   if (app.manifest.audio_session) dict.ExactAudioSession = app.manifest.audio_session;

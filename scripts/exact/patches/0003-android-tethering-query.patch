@@ -1,0 +1,19 @@
+Exact: allow com.google.android.tethering in <queries> (Android).
+
+Dropumi's Android discovery checks the Connectivity (tethering) module's version before it advertises
+with NSD (HostLabelGate, ADR-0013). Package visibility hides that module unless the manifest queries
+it; Exact allows only listed packages. Offered upstream (ADR-0017).
+
+diff --git a/scripts/android-manifest.mjs b/scripts/android-manifest.mjs
+index f7830995..534c0299 100644
+--- a/scripts/android-manifest.mjs
++++ b/scripts/android-manifest.mjs
+@@ -86,7 +86,7 @@ export const mlKitInitializer = bound => defersMlKit(bound) ? ['', `object Exact
+ 
+ /** The packages a fragment may make visible (`<queries>`): Health Connect's provider on Android 13 and earlier (LLP
+  * 1133.026 D19 item 3). */
+-export const QUERY_PACKAGES = new Set(['com.google.android.apps.healthdata']);
++export const QUERY_PACKAGES = new Set(['com.google.android.apps.healthdata', 'com.google.android.tethering']);
+ 
+ /** The service intent actions a fragment may make visible (`<queries>`): speech recognition and synthesis on apps
+  * targeting API 30 and later (LLP 1133.012 D12 item 3). */
