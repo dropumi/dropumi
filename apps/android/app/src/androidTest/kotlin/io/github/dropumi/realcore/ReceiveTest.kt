@@ -65,6 +65,7 @@ class ReceiveTest {
                 SendTarget.Address("127.0.0.1:$port", null),
                 listOf(SendItem.Path(source.path)),
                 allowUnverified = false,
+                pair = false,
             )
             assertEquals(TransferStatus.COMPLETED, sender.finished(Direction.OUTGOING).status)
             assertEquals(TransferStatus.COMPLETED, receiver.finished(Direction.INCOMING).status)

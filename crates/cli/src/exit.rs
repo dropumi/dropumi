@@ -10,7 +10,7 @@
 //! | 4 | cancelled |
 //! | 5 | network: connection lost or refused, timeout, busy |
 //! | 6 | authentication or trust failure |
-//! | 7 | incompatible protocol version |
+//! | 7 | incompatible protocol version, or a receiver without pair and send |
 //! | 8 | integrity failure, or completed with failures |
 //! | 9 | local storage or configuration (including insecure permissions) |
 //! | 10 | the peer violated the protocol or reported an error |
@@ -42,7 +42,7 @@ pub mod code {
 #[must_use]
 pub fn for_error(e: &TransferError) -> u8 {
     match e.code() {
-        "incompatible_version" => code::VERSION,
+        "incompatible_version" | "pair_request_unsupported" => code::VERSION,
         "handshake_failed"
         | "peer_identity_mismatch"
         | "unverified_peer"
@@ -105,6 +105,7 @@ mod tests {
             (TransferError::NotAuthorized, 6),
             (TransferError::PairingRejected, 6),
             (TransferError::SasRejected, 6),
+            (TransferError::PairRequestUnsupported, 7),
             (TransferError::ProtocolViolation("x"), 10),
             (TransferError::LimitExceeded("x"), 10),
             (TransferError::Remote { code: 1 }, 10),

@@ -2,7 +2,8 @@
 //
 // Settings (a port of the Apple app's SettingsScreen). Turning on Everyone
 // and Auto-accept paired devices are confirmed in the window first (plan
-// §7.2 item 5). Receiving runs only while Dropumi is open (2c-1).
+// §7.2 item 5). Pair requests (ADR-0015) are on by default and need no
+// confirmation: each request still needs a code compared and a tap. Receiving runs only while Dropumi is open (2c-1).
 package io.github.dropumi.ui.screens
 
 import android.content.ActivityNotFoundException
@@ -187,6 +188,27 @@ private fun WhoCanSend(state: AppState, onChoose: (ReceiveVisibility) -> Unit) {
             } else {
                 ScreenText.visibilityCaption(state, now)
             },
+        )
+        PairRequestsRow(state)
+    }
+}
+
+/** Pair and send (ADR-0015): whether devices that are not paired may ask to pair. Off while not receiving. */
+@Composable
+private fun PairRequestsRow(state: AppState) {
+    val model = LocalModel.current
+    val scope = LocalAppScope.current
+    SettingsRow(
+        DSIcons.pair,
+        "Let unpaired devices ask to pair",
+        "Devices that aren't paired can ask to pair and send while Dropumi is open. You compare a code first.",
+    ) {
+        DSSwitch(
+            checked = state.pairRequests,
+            onCheckedChange = { on -> scope.launch { model.setPairRequests(on) } },
+            label = "Let unpaired devices ask to pair",
+            enabled = state.visibility != ReceiveVisibility.OFF,
+            modifier = Modifier.testTag("settings.pairRequests"),
         )
     }
 }

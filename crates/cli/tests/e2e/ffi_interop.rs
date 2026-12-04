@@ -100,7 +100,10 @@ impl App {
                 vec![SendItem::Path {
                     path: file.to_string_lossy().into_owned(),
                 }],
-                SendOptions { allow_unverified },
+                SendOptions {
+                    allow_unverified,
+                    pair: false,
+                },
             )
             .unwrap();
     }
@@ -112,6 +115,7 @@ impl App {
                 accept,
                 port: Some(0),
                 advertise: false,
+                pair_requests: false,
             })
             .unwrap()
             .port
@@ -293,6 +297,7 @@ fn ffi_cancel_seen_by_cli() {
             vec![SendItem::Stream { file }],
             SendOptions {
                 allow_unverified: false,
+                pair: false,
             },
         )
         .unwrap();

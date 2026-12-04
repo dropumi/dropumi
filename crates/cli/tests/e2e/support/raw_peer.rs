@@ -261,3 +261,43 @@ pub fn impostor_responder(id: RawIdentity) -> (SocketAddr, std::thread::JoinHand
     });
     (addr, h)
 }
+
+/// A responder from before pair and send (v1 §12.9): it completes the
+/// handshake, reads the initiator's Hello (whose intent 3 it would find
+/// malformed) and closes without a reply.
+pub fn responder_without_pair_and_send(
+    id: RawIdentity,
+) -> (SocketAddr, std::thread::JoinHandle<bool>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let h = std::thread::spawn(move || {
+        let Ok((mut s, _)) = l.accept() else {
+            return false;
+        };
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let Ok(preamble) = read_exact(&mut s, 8) else {
+            return false;
+        };
+        let reply = PreambleReply::Ok(1).encode();
+        let _ = s.write_all(&reply);
+        let prologue = Prologue::new(&preamble, &reply).unwrap();
+        let st = Responder::start(&id.secret, &prologue, [9; 32]).unwrap();
+        let Ok(m1) = read_handshake(&mut s) else {
+            return false;
+        };
+        let Ok((_st3, m2)) = st.read_msg1(&m1) else {
+            return false;
+        };
+        let _ = s.write_all(&frame_handshake(&m2).unwrap());
+        if read_handshake(&mut s).is_err() {
+            return false;
+        }
+        // The Hello_I record: a 2-byte length, then the sealed body.
+        let Ok(len) = read_exact(&mut s, 2) else {
+            return false;
+        };
+        let n = usize::from(u16::from_be_bytes([len[0], len[1]]));
+        read_exact(&mut s, n).is_ok()
+    });
+    (addr, h)
+}

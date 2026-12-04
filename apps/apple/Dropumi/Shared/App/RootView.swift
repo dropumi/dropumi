@@ -49,6 +49,8 @@ private struct ReadyView: View {
         .modifier(PlatformHooks(model: model))
         #endif
         .overlay(alignment: .top) { BannerHost(model: model) }
+        .overlay(alignment: .bottom) { ToastHost(model: model) }
+        .animation(.default, value: model.toast)
         .onChange(of: model.route) { _, route in
             guard route == .send else { return }
             router.openSend()
@@ -71,6 +73,7 @@ struct MainView: View {
             Tab("Nearby", systemImage: Icons.nearby, value: AppTab.nearby) {
                 NavigationStack(path: $router.nearbyPath) {
                     NearbyScreen()
+                        .onAppear { router.tabAppeared(.nearby) }
                         .navigationDestination(for: NearbyRoute.self) { route in
                             switch route {
                             case let .send(preselected): SendScreen(preselected: preselected)
@@ -90,6 +93,7 @@ struct MainView: View {
             Tab("Settings", systemImage: Icons.settings, value: AppTab.settings) {
                 NavigationStack(path: $router.settingsPath) {
                     SettingsScreen()
+                        .onAppear { router.tabAppeared(.settings) }
                         .navigationDestination(for: SettingsRoute.self) { route in
                             switch route {
                             case .thisDevice: ThisDeviceScreen()

@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::UseCaseError;
 use super::connect::{ResolveParams, dial, resolve};
+use super::pair::store_pairing;
 use crate::channel::{InitiateParams, RecordReader, RecordWriter, RecvError, initiate};
 use crate::config::{SendRequest, Timeouts};
 use crate::events::{AppEvent, EventSink, PeerView, TransferOutcome};
@@ -228,7 +229,13 @@ where
             stream,
             self.identity,
             InitiateParams {
-                intent: Intent::Transfer,
+                // Pair and send asks an unverified receiver to pair; a
+                // trusted one gets a plain transfer (ADR-0015).
+                intent: if req.pair {
+                    Intent::PairTransfer
+                } else {
+                    Intent::Transfer
+                },
                 expectation: &resolution.expectation,
                 allow_unverified: req.allow_unverified,
                 timeouts: &self.timeouts,
@@ -305,15 +312,22 @@ where
             sas,
             reader,
             mut writer,
+            intent,
             ..
         } = session;
         let Prepared {
             request,
             paths,
             metas,
-            offer,
+            mut offer,
             mut machine,
         } = prepared;
+        // Pair and send (v1 §12.9): the code is confirmed, then PairResult
+        // goes before the offer.
+        let pairing = intent == Intent::PairTransfer;
+        if pairing {
+            machine = SenderMachine::new_pair_transfer(request.clone());
+        }
         let id = request.id();
         let mut domain =
             TransferSession::new(Direction::Send, peer.identity.fingerprint, request.clone());
@@ -339,11 +353,15 @@ where
             })
             .await;
         // Unverified receiver: the local user must confirm the code first.
-        if !peer.trust.is_trusted() {
+        if !peer.trust.is_trusted() || pairing {
             let prompt = SasPrompt {
                 peer: view.clone(),
                 code: sas,
-                purpose: SasPurpose::UnverifiedReceiver,
+                purpose: if pairing {
+                    SasPurpose::PairAndSend
+                } else {
+                    SasPurpose::UnverifiedReceiver
+                },
             };
             let confirmed = tokio::select! {
                 biased;
@@ -371,17 +389,50 @@ where
             }
         }
 
-        let outcome = run
-            .execute(
-                &offer,
-                &view,
-                &paths,
-                &metas,
-                self.source,
-                throttle_bps,
-                &cancel,
-            )
-            .await;
+        if pairing {
+            let confirmed = run
+                .machine
+                .confirm_pairing()
+                .and_then(|confirm| run.machine.offer().map(|o| (confirm, o)));
+            match confirmed {
+                Ok((confirm, o)) => {
+                    if let Err(e) = run.writer.send(&confirm).await {
+                        drop(reader_task);
+                        return run.fail(e);
+                    }
+                    offer = o;
+                }
+                Err(p) => {
+                    drop(reader_task);
+                    return run.fail(p.to_transfer_error());
+                }
+            }
+        }
+
+        let decided = run.offer_and_decide(&offer, &view, &cancel).await;
+        // Both users confirmed the code once the receiver's PairResult says
+        // yes: store it as trusted whatever happens to the transfer.
+        if pairing
+            && run.machine.peer_paired()
+            && let Err(e) =
+                store_pairing(self.trust, self.clock, &self.events, &peer, view.clone()).await
+        {
+            if decided.is_none() {
+                run.close_with(Message::Cancel {
+                    reason: CancelReason::Storage,
+                })
+                .await;
+            }
+            drop(reader_task);
+            return run.fail(e);
+        }
+        let outcome = match decided {
+            Some(o) => o,
+            None => {
+                run.stream(&paths, &metas, self.source, throttle_bps, &cancel)
+                    .await
+            }
+        };
         if outcome.is_success()
             && peer.trust.is_trusted()
             && let Err(e) = self
@@ -517,21 +568,19 @@ impl<W: AsyncWrite + Unpin> SendRun<'_, W> {
         None
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn execute<F: FileSource>(
+    /// Sends the offer and waits for the decision (after the receiver's
+    /// PairResult in pair and send). `None` once accepted; otherwise the
+    /// outcome.
+    async fn offer_and_decide(
         &mut self,
         offer: &[Message],
         view: &PeerView,
-        paths: &[PathBuf],
-        metas: &[SourceMeta],
-        source: &F,
-        throttle_bps: Option<u64>,
         cancel: &CancellationToken,
-    ) -> TransferOutcome {
+    ) -> Option<TransferOutcome> {
         // Offer.
         for m in offer {
             if let Err(e) = self.writer.send(m).await {
-                return self.fail(e);
+                return Some(self.fail(e));
             }
         }
         let _ = self.domain.apply(TransferEvent::OfferSent);
@@ -552,26 +601,39 @@ impl<W: AsyncWrite + Unpin> SendRun<'_, W> {
                 biased;
                 () = cancel.cancelled() => {
                     self.close_with(Message::Cancel { reason: CancelReason::User }).await;
-                    return self.cancelled(Party::Local, CancelReason::User);
+                    return Some(self.cancelled(Party::Local, CancelReason::User));
                 }
                 () = sleep_until(deadline) => {
                     self.close_with(Message::Cancel { reason: CancelReason::Timeout }).await;
-                    return self.fail(TransferError::Timeout(Phase::Consent));
+                    return Some(self.fail(TransferError::Timeout(Phase::Consent)));
                 }
                 i = self.rx.recv() => i,
             };
             let Some(inbound) = inbound else {
-                return self.fail(TransferError::ConnectionLost);
+                return Some(self.fail(TransferError::ConnectionLost));
             };
             match self.handle(inbound).await {
-                Flow::Stop(o) => return o,
+                Flow::Stop(o) => return Some(o),
                 Flow::Continue => {
                     if self.machine.next_file().is_some() {
-                        break;
+                        return None;
                     }
                 }
             }
         }
+    }
+
+    /// Streams every file after the receiver accepted, then waits for
+    /// CompleteAck.
+    async fn stream<F: FileSource>(
+        &mut self,
+        paths: &[PathBuf],
+        metas: &[SourceMeta],
+        source: &F,
+        throttle_bps: Option<u64>,
+        cancel: &CancellationToken,
+    ) -> TransferOutcome {
+        let request = self.machine.request().clone();
         let _ = self.domain.apply(TransferEvent::Accepted);
         self.events
             .emit(AppEvent::Accepted {

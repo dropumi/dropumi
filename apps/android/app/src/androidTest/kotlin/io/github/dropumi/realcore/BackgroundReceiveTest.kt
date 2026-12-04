@@ -74,7 +74,7 @@ class BackgroundReceiveTest {
                     val port = requireNotNull(model.state.value.receiver) { "not receiving" }.port
                     val source = File(sender.root, "notes.pdf").also { it.writeBytes(data) }
                     val target = SendTarget.Address("127.0.0.1:$port", null)
-                    sender.client.send(target, listOf(SendItem.Path(source.path)), allowUnverified = false)
+                    sender.client.send(target, listOf(SendItem.Path(source.path)), allowUnverified = false, pair = false)
 
                     // The offer waits for an answer: the transfer is under way.
                     val prompt = onModel { model.state.first { it.currentPrompt != null }.currentPrompt!! }
@@ -99,7 +99,7 @@ class BackgroundReceiveTest {
 
                     // The receiver ended with its transfer, and a new connection is refused.
                     onModel { model.state.first { !it.receiverStopping } }
-                    sender.client.send(target, listOf(SendItem.Path(source.path)), allowUnverified = false)
+                    sender.client.send(target, listOf(SendItem.Path(source.path)), allowUnverified = false, pair = false)
                     assertEquals(TransferStatus.FAILED, sender.finished(Direction.OUTGOING).status)
                     assertTrue("still in the background", model.state.value.isInBackground)
                     assertEquals(null, model.state.value.receiver)
@@ -147,7 +147,7 @@ class BackgroundReceiveTest {
                     onModel { model.start() }
                     val port = requireNotNull(model.state.value.receiver) { "not receiving" }.port
                     val target = SendTarget.Address("127.0.0.1:$port", null)
-                    sender.client.send(target, listOf(SendItem.Stream(document)), allowUnverified = false)
+                    sender.client.send(target, listOf(SendItem.Stream(document)), allowUnverified = false, pair = false)
                     val prompt = onModel { model.state.first { it.currentPrompt != null }.currentPrompt!! }
 
                     // The app leaves the screen, and comes back while the receiver still stops.

@@ -83,9 +83,11 @@ nonisolated public final class FakeCoreClient: CoreClient, @unchecked Sendable {
         case stopAccepting
         case stopReceiving
         case setReceivePolicy(ReceivePolicy, AcceptMode)
+        case setPairRequests(Bool)
         case answerOffer(UInt64, Bool)
+        case pairAndAccept(UInt64)
         case answerCode(UInt64, Bool)
-        case send(SendTarget, paths: [String], allowUnverified: Bool)
+        case send(SendTarget, paths: [String], allowUnverified: Bool, pair: Bool)
         case pair(SendTarget)
         case openPairingWindow
         /// `cancel()` on one of this fake's operations.
@@ -455,7 +457,7 @@ nonisolated public final class FakeCoreClient: CoreClient, @unchecked Sendable {
         try refuseWhileWindowOpen(.Busy(detail: "a pairing window is open"))
         let info = ReceiverInfo(
             port: 47321, instance: options.advertise ? "dropumi-0000abcd" : nil, policy: options.policy,
-            accept: options.accept, everyoneUntil: nil)
+            accept: options.accept, everyoneUntil: nil, pairRequests: options.pairRequests)
         lock.lock()
         receiving = info
         lock.unlock()
@@ -485,10 +487,26 @@ nonisolated public final class FakeCoreClient: CoreClient, @unchecked Sendable {
             // The core keeps the change, so a window resumes the receiver
             // with it.
             receiving = receiving.map {
-                ReceiverInfo(port: $0.port, instance: $0.instance, policy: policy, accept: accept, everyoneUntil: nil)
+                ReceiverInfo(port: $0.port, instance: $0.instance, policy: policy, accept: accept, everyoneUntil: nil,
+                             pairRequests: $0.pairRequests)
             }
         }
-        return ReceiverInfo(port: 47321, instance: nil, policy: policy, accept: accept, everyoneUntil: nil)
+        let pairRequests = lock.withLock { receiving?.pairRequests ?? false }
+        return ReceiverInfo(port: 47321, instance: nil, policy: policy, accept: accept, everyoneUntil: nil,
+                            pairRequests: pairRequests)
+    }
+
+    public func setPairRequests(_ on: Bool) throws -> ReceiverInfo {
+        try fail("setPairRequests")
+        note(.setPairRequests(on))
+        gate("setPairRequests")
+        return try lock.withLock {
+            guard let current = receiving else { throw DropumiError.InvalidState(detail: "not receiving") }
+            let info = ReceiverInfo(port: current.port, instance: current.instance, policy: current.policy,
+                                    accept: current.accept, everyoneUntil: current.everyoneUntil, pairRequests: on)
+            receiving = info
+            return info
+        }
     }
 
     public func cancelIncoming(_ transferId: String) -> Bool {
@@ -502,6 +520,12 @@ nonisolated public final class FakeCoreClient: CoreClient, @unchecked Sendable {
         gate("answerOffer")
     }
 
+    public func pairAndAccept(_ promptId: UInt64) throws {
+        try fail("pairAndAccept")
+        note(.pairAndAccept(promptId))
+        gate("pairAndAccept")
+    }
+
     public func answerCode(_ promptId: UInt64, confirmed: Bool) throws {
         try fail("answerCode")
         note(.answerCode(promptId, confirmed))
@@ -510,13 +534,13 @@ nonisolated public final class FakeCoreClient: CoreClient, @unchecked Sendable {
 
     public func pendingPrompts() -> [Prompt] { [] }
 
-    public func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool) throws -> CoreOperation {
+    public func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool, pair: Bool) throws -> CoreOperation {
         try fail("send")
         let paths = items.compactMap { item -> String? in
             if case let .path(path) = item { return path }
             return nil
         }
-        note(.send(target, paths: paths, allowUnverified: allowUnverified))
+        note(.send(target, paths: paths, allowUnverified: allowUnverified, pair: pair))
         gate("send")
         return started("send", newOperation(.send))
     }
@@ -639,20 +663,22 @@ nonisolated public enum Fixtures {
 
     public static func offer(
         id: UInt64 = 1, transferId: String = "aa", peer: PeerInfo = peer(), code: String? = "123456",
+        pairRequest: Bool = false, canAcceptOnce: Bool = false,
         files: [OfferedFile] = [OfferedFile(name: "Beach-trip.mov", size: 18_200_000)]
     ) -> Prompt {
         .offer(
-            id: id, transferId: transferId, peer: peer, code: code, files: files,
+            id: id, transferId: transferId, peer: peer, code: code, pairRequest: pairRequest,
+            canAcceptOnce: canAcceptOnce, files: files,
             fileCount: UInt32(files.count), totalBytes: files.reduce(0) { $0 + $1.size },
             expiresAtMs: UInt64(Date().addingTimeInterval(120).timeIntervalSince1970 * 1000))
     }
 
     public static func code(
         id: UInt64 = 2, operation: UInt64? = 1, peer: PeerInfo = peer(), code: String = "654321",
-        expiresAt: Date = Date().addingTimeInterval(120)
+        purpose: CodePurpose = .pairing, expiresAt: Date = Date().addingTimeInterval(120)
     ) -> Prompt {
         .code(
-            id: id, operation: operation, peer: peer, code: code, purpose: .pairing,
+            id: id, operation: operation, peer: peer, code: code, purpose: purpose,
             expiresAtMs: UInt64(expiresAt.timeIntervalSince1970 * 1000))
     }
 
@@ -660,7 +686,7 @@ nonisolated public enum Fixtures {
         TransferResult(
             status: status, transferId: transferId, filesStored: status == .completed ? 1 : 0,
             filesFailed: 0, bytes: 10, elapsedMs: 5, rejectCause: nil, cancelledBy: nil, cancelCause: nil,
-            error: status == .failed ? .connectionLost : nil)
+            error: status == .failed ? .connectionLost : nil, timeoutPhase: nil, attempts: [])
     }
 
     public static func nearby(_ name: String, instance: String, hintAlias: String? = nil) -> NearbyPeer {

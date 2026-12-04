@@ -1146,6 +1146,35 @@ mod tests {
     }
 
     #[test]
+    fn pair_transfer_intent_round_trips_and_unknown_intent_is_a_violation() {
+        let h = Hello {
+            device_name: "x".into(),
+            device_kind: DeviceKind::Unknown,
+            software: None,
+            features: vec![],
+            hash_algs: vec![1],
+            intent: Some(Intent::PairTransfer),
+            sas_reveal: None,
+        };
+        let mut bytes = Vec::new();
+        encode(&Message::Hello(h), &mut bytes).unwrap();
+        match decode(&bytes, Role::Initiator).unwrap() {
+            Decoded::Message(Message::Hello(got)) => {
+                assert_eq!(got.intent, Some(Intent::PairTransfer));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Key 6 with the value 3, as one CBOR pair; 4 is not an intent.
+        let at = bytes.windows(2).position(|w| w == [0x06, 0x03]).unwrap();
+        let mut unknown = bytes.clone();
+        unknown[at + 1] = 0x04;
+        assert_eq!(
+            decode(&unknown, Role::Initiator),
+            Err(ProtocolError::Violation("unknown intent"))
+        );
+    }
+
+    #[test]
     fn wire_details_are_static_and_pathless() {
         for c in 0..=9u64 {
             let d = ErrorCode::from_code(c).wire_detail();

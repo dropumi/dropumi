@@ -169,6 +169,9 @@ pub struct ReceiveOptions {
     pub port: Option<u16>,
     /// Whether to advertise on the network (needs a discovery adapter).
     pub advertise: bool,
+    /// Let devices that are not paired ask to pair and send (ADR-0015):
+    /// the user compares a code and may pair and accept in one answer.
+    pub pair_requests: bool,
 }
 
 /// A running receiver.
@@ -184,6 +187,8 @@ pub struct ReceiverInfo {
     pub accept: AcceptMode,
     /// When an Everyone window ends (Unix seconds).
     pub everyone_until: Option<u64>,
+    /// Whether devices that are not paired may ask to pair and send.
+    pub pair_requests: bool,
 }
 
 /// Where to send.
@@ -211,6 +216,11 @@ pub struct SendOptions {
     /// Allow a receiver that is not paired, after both users compare a
     /// code. Without it, only paired receivers are accepted.
     pub allow_unverified: bool,
+    /// Pair and send (ADR-0015): a receiver that is not paired is asked to
+    /// pair; both users compare a code, both devices then trust each other,
+    /// and the files follow. A paired receiver gets a plain send. Takes
+    /// precedence over `allow_unverified`.
+    pub pair: bool,
 }
 
 /// Why a verification code is shown.
@@ -220,6 +230,8 @@ pub enum CodePurpose {
     Pairing,
     /// Sending to a receiver that is not paired.
     UnverifiedReceiver,
+    /// Pairing with a receiver that is not paired, then sending to it.
+    PairAndSend,
 }
 
 /// One offered file (name sanitized for display).
@@ -236,14 +248,23 @@ pub struct OfferedFile {
 pub enum Prompt {
     /// Someone offers files.
     Offer {
-        /// Answer with `answer_offer(id, …)`.
+        /// Answer with `answer_offer(id, …)`, or `pair_and_accept(id)` for
+        /// a pair request.
         id: u64,
         /// Transfer id.
         transfer_id: String,
         /// The sender.
         peer: PeerInfo,
-        /// Code to compare, for senders that are not paired.
+        /// Code to compare, for senders that are not paired and for every
+        /// pair request.
         code: Option<String>,
+        /// The sender asks to pair as well: compare the code, then
+        /// `pair_and_accept` pairs both devices and accepts.
+        pair_request: bool,
+        /// A pair request that `answer_offer(id, true)` may accept once,
+        /// without pairing (Everyone mode, or a paired sender). Otherwise
+        /// `answer_offer(id, true)` declines it.
+        can_accept_once: bool,
         /// The first files (at most 200; see `offer_files`).
         files: Vec<OfferedFile>,
         /// Number of files.
@@ -387,6 +408,69 @@ pub enum CancelCause {
     Other,
 }
 
+/// How one address of a send fared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DialOutcome {
+    /// The connection was made (the send went on from here).
+    Connected,
+    /// No answer in time.
+    TimedOut,
+    /// Refused or unreachable.
+    Refused,
+}
+
+/// One address a send tried, in order. Local only: for this device's own
+/// history, never logged and never sent to a peer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DialAttempt {
+    /// `ip:port`.
+    pub addr: String,
+    /// How it fared.
+    pub outcome: DialOutcome,
+}
+
+/// Where a send or receive ran out of time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TimeoutPhase {
+    /// Connecting to every address timed out.
+    Connect,
+    /// Connected, but the other device did not start the secure channel.
+    PreAuth,
+    /// Connected, but the handshake did not finish.
+    Handshake,
+    /// The offer did not arrive or was not answered.
+    Offer,
+    /// The other person did not decide.
+    Consent,
+    /// The code was not confirmed.
+    Sas,
+    /// The other device stopped sending data.
+    Idle,
+    /// Writing made no progress.
+    Write,
+    /// Another phase.
+    Other,
+}
+
+impl TimeoutPhase {
+    /// The phase of a timeout error, `None` for any other error.
+    #[must_use]
+    pub fn of(error: &dropumi_domain::error::TransferError) -> Option<Self> {
+        use dropumi_domain::error::Phase;
+        error.phase().map(|p| match p {
+            Phase::Connect => Self::Connect,
+            Phase::PreAuth => Self::PreAuth,
+            Phase::Handshake => Self::Handshake,
+            Phase::Offer => Self::Offer,
+            Phase::Consent => Self::Consent,
+            Phase::Sas => Self::Sas,
+            Phase::Idle => Self::Idle,
+            Phase::Write => Self::Write,
+            _ => Self::Other,
+        })
+    }
+}
+
 /// The result of a transfer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TransferResult {
@@ -410,6 +494,10 @@ pub struct TransferResult {
     pub cancel_cause: Option<CancelCause>,
     /// For `Failed`.
     pub error: Option<ErrorCode>,
+    /// For `Failed` with `ErrorCode::Timeout`: where it ran out of time.
+    pub timeout_phase: Option<TimeoutPhase>,
+    /// Outgoing only: the addresses tried, in order (at most 8). Local only.
+    pub attempts: Vec<DialAttempt>,
 }
 
 impl TransferResult {
@@ -425,6 +513,8 @@ impl TransferResult {
             cancelled_by: None,
             cancel_cause: None,
             error: None,
+            timeout_phase: None,
+            attempts: Vec::new(),
         }
     }
 
@@ -503,6 +593,7 @@ impl From<&TransferOutcome> for TransferResult {
             TransferOutcome::Failed { transfer_id, error } => Self {
                 transfer_id: transfer_id.map(|t| t.to_hex()),
                 error: Some(ErrorCode::of(error)),
+                timeout_phase: TimeoutPhase::of(error),
                 ..Self::base(TransferStatus::Failed)
             },
         }
@@ -648,6 +739,15 @@ pub enum NodeEvent {
     PromptOpened {
         /// The question.
         prompt: Prompt,
+    },
+    /// A device is now paired (trusted), after both users confirmed the
+    /// same code: by `pair_with`, a pairing window, or a pair-and-send
+    /// session in either direction.
+    DevicePaired {
+        /// The operation, for outgoing work.
+        operation: Option<u64>,
+        /// The newly paired device.
+        peer: PeerInfo,
     },
     /// A prompt went away; later answers are refused.
     PromptClosed {

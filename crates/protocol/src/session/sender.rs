@@ -31,10 +31,29 @@ enum State {
     Done,
 }
 
+/// The pairing step of a pair-and-send session (v1 §12.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pairing {
+    /// A plain transfer.
+    Off,
+    /// The local user has not confirmed the SAS yet: no Offer.
+    AwaitLocalConfirm,
+    /// Confirmed and offered: the receiver's PairResult comes first.
+    AwaitPeerResult,
+    /// The receiver's PairResult arrived.
+    PeerSaid(bool),
+}
+
 /// What an inbound message means for the sender.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SenderEvent {
+    /// The receiver's PairResult in a pair-and-send session: `true` means
+    /// both users confirmed the SAS, so the receiver is now trusted.
+    PairResult {
+        /// The receiver's answer.
+        confirmed: bool,
+    },
     /// The receiver accepted the offer.
     Accepted,
     /// The receiver rejected the offer (terminal).
@@ -64,6 +83,7 @@ pub enum SenderEvent {
 pub struct SenderMachine {
     request: TransferRequest,
     state: State,
+    pairing: Pairing,
     files: Vec<FileState>,
     acks: Vec<Option<AckStatus>>,
     hasher: blake3::Hasher,
@@ -74,10 +94,23 @@ impl SenderMachine {
     /// A machine for `request`.
     #[must_use]
     pub fn new(request: TransferRequest) -> Self {
+        Self::with_pairing(request, Pairing::Off)
+    }
+
+    /// A machine for a pair-and-send session (v1 §12.9): the local user's
+    /// SAS confirmation ([`Self::confirm_pairing`]) comes before the Offer,
+    /// and the receiver's PairResult before its decision.
+    #[must_use]
+    pub fn new_pair_transfer(request: TransferRequest) -> Self {
+        Self::with_pairing(request, Pairing::AwaitLocalConfirm)
+    }
+
+    fn with_pairing(request: TransferRequest, pairing: Pairing) -> Self {
         let n = request.files().len();
         Self {
             request,
             state: State::Offering,
+            pairing,
             files: vec![FileState::NotStarted; n],
             acks: vec![None; n],
             hasher: blake3::Hasher::new(),
@@ -101,6 +134,11 @@ impl SenderMachine {
     pub fn offer(&mut self) -> Result<Vec<Message>, ProtocolError> {
         if self.state != State::Offering {
             return Err(ProtocolError::Violation("offer already sent"));
+        }
+        if self.pairing == Pairing::AwaitLocalConfirm {
+            return Err(ProtocolError::Violation(
+                "offer before the pairing confirmation",
+            ));
         }
         let id = self.request.id();
         let mut out = vec![Message::Offer {
@@ -149,6 +187,38 @@ impl SenderMachine {
         Ok(out)
     }
 
+    /// The local user confirmed the SAS of a pair-and-send session:
+    /// returns `PairResult{confirmed: true}`, to be sent before the Offer.
+    /// A "no" is sent as `Cancel USER` instead, never as a PairResult.
+    ///
+    /// # Errors
+    /// [`ProtocolError::Violation`] outside a pair-and-send session, or if
+    /// already confirmed.
+    pub fn confirm_pairing(&mut self) -> Result<Message, ProtocolError> {
+        if self.state != State::Offering || self.pairing != Pairing::AwaitLocalConfirm {
+            return Err(ProtocolError::Violation("no pairing to confirm"));
+        }
+        self.pairing = Pairing::AwaitPeerResult;
+        Ok(Message::PairResult { confirmed: true })
+    }
+
+    /// Whether the receiver's PairResult said yes (pair-and-send only).
+    #[must_use]
+    pub const fn peer_paired(&self) -> bool {
+        matches!(self.pairing, Pairing::PeerSaid(true))
+    }
+
+    /// Whether a decision may arrive now: always in a plain transfer;
+    /// after the PairResult in a pair-and-send session, and only Accept
+    /// after a "yes".
+    const fn decision_allowed(&self, accept: bool) -> bool {
+        match self.pairing {
+            Pairing::Off | Pairing::PeerSaid(false) => true,
+            Pairing::PeerSaid(true) => accept,
+            Pairing::AwaitLocalConfirm | Pairing::AwaitPeerResult => false,
+        }
+    }
+
     /// Decodes and handles one control message from the receiver.
     ///
     /// # Errors
@@ -182,7 +252,16 @@ impl SenderMachine {
                 self.state = State::Done;
                 Ok(SenderEvent::PeerError(code))
             }
-            Message::Accept { transfer_id } if self.state == State::AwaitDecision => {
+            Message::PairResult { confirmed }
+                if self.state == State::AwaitDecision
+                    && self.pairing == Pairing::AwaitPeerResult =>
+            {
+                self.pairing = Pairing::PeerSaid(confirmed);
+                Ok(SenderEvent::PairResult { confirmed })
+            }
+            Message::Accept { transfer_id }
+                if self.state == State::AwaitDecision && self.decision_allowed(true) =>
+            {
                 if transfer_id != id {
                     return Err(ProtocolError::Violation("accept for another transfer"));
                 }
@@ -192,7 +271,7 @@ impl SenderMachine {
             Message::Reject {
                 transfer_id,
                 reason,
-            } if self.state == State::AwaitDecision => {
+            } if self.state == State::AwaitDecision && self.decision_allowed(false) => {
                 if transfer_id != id {
                     return Err(ProtocolError::Violation("reject for another transfer"));
                 }

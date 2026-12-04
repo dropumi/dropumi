@@ -69,7 +69,7 @@ class TestCore(discovery: PlatformDiscovery? = null, collectEvents: Boolean = tr
 
     /** Starts receiving from paired devices on loopback, accepting them without a prompt. */
     fun receiveFromPaired(): UShort = client.startReceiving(
-        ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.AUTO_TRUSTED, 0u, false),
+        ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.AUTO_TRUSTED, 0u, false, false),
     ).port
 
     override fun close() {

@@ -291,19 +291,31 @@ pub struct IncomingOffer {
     pub transfer_id: TransferId,
     /// The sender.
     pub peer: PeerView,
-    /// Verification code (unverified senders only).
+    /// Verification code (unverified senders, and every pair request).
     pub sas: Option<SasCode>,
     /// Offered files.
     pub files: Vec<FileEntry>,
     /// Total bytes.
     pub total_bytes: u64,
+    /// The sender asks to pair as well (pair and send, ADR-0015): the user
+    /// compares the code and may answer [`Decision::AcceptAndPair`].
+    pub pair_request: bool,
+    /// A pair request that may also be accepted without pairing
+    /// ([`Decision::Accept`]): only where a plain transfer from this sender
+    /// would be authorized (Everyone mode, or a trusted sender).
+    pub can_accept_once: bool,
 }
 
 /// The receiving user's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
-    /// Accept the offer.
+    /// Accept the offer. For a pair request: accept once, without pairing,
+    /// and only where [`IncomingOffer::can_accept_once`] allows it
+    /// (otherwise it counts as a decline).
     Accept,
+    /// Pair request only: both codes match, so pair with the sender and
+    /// accept. On an offer that is not a pair request it is a plain accept.
+    AcceptAndPair,
     /// Reject the offer.
     Reject(RejectReason),
 }
@@ -326,6 +338,8 @@ pub enum SasPurpose {
     Pairing,
     /// Sending to an unverified receiver.
     UnverifiedReceiver,
+    /// Pairing with an unverified receiver and sending to it (ADR-0015).
+    PairAndSend,
 }
 
 /// Asks the local user.

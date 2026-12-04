@@ -5,9 +5,9 @@
 // the in-process share hand-off (never from MainActivity's intent,
 // ADR-0013 D6); every item passes UriGuard when it is described and again
 // when it is opened. A device whose hint matches exactly one paired device
-// is sent to with that device's key pinned; any other device is
-// unverified, and both screens show a code to compare before anything is
-// sent (`allowUnverified` only then).
+// is sent to with that device's key pinned; any other device is asked to
+// pair and receive (pair and send, ADR-0015): both screens show a code, and
+// once both users confirm it the devices pair and the files are sent.
 package io.github.dropumi.ui.screens
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import io.github.dropumi.appstate.AppState
 import io.github.dropumi.appstate.Formatting
 import io.github.dropumi.ffi.NearbyPeer
-import io.github.dropumi.ffi.SendTarget
 import io.github.dropumi.ui.LocalTouchGuard
 import io.github.dropumi.ui.Screen
 import io.github.dropumi.ui.design.Caption
@@ -91,11 +90,7 @@ fun SendScreen(state: AppState, preselected: String?, picking: DocumentPicking) 
                     if (!guard.allowSend()) return@PrimaryButton
                     sending = true
                     scope.launch {
-                        model.sendDraft(
-                            SendTarget.Nearby(target.instance),
-                            target.name,
-                            allowUnverified = target.hintAlias == null,
-                        )
+                        model.sendDraft(target)
                         sending = false
                         if (model.state.value.draft.isEmpty()) router.openTransfers()
                     }
@@ -193,13 +188,14 @@ private fun Targets(state: AppState, selected: String?, peer: NearbyPeer?, onSel
                 if (peer.hintAlias != null) {
                     "Dropumi checks that this is your paired device before sending."
                 } else {
-                    "This device isn't paired. You'll both see a code to compare before anything is sent."
+                    "This device isn't paired yet. You'll both see a code. When it matches, the devices pair and " +
+                        "your files are sent."
                 },
             )
             if (peer.hintAlias == null) {
                 // Pairing opens above this screen, so the chosen files stay.
                 Column {
-                    Caption("Pair it once to skip the code next time.")
+                    Caption("Only want to pair?")
                     LinkButton("Pair a device", { router.openPairing() }, icon = DSIcons.pair, modifier = Modifier.testTag("send.pair"))
                 }
             }

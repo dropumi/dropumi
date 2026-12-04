@@ -38,6 +38,7 @@ fn concurrent_calls_during_transfers() {
             accept: AcceptMode::Prompt,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port;
@@ -83,6 +84,7 @@ fn concurrent_calls_during_transfers() {
                 }],
                 SendOptions {
                     allow_unverified: false,
+                    pair: false,
                 },
             )
             .unwrap();

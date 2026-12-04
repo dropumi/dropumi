@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Transfers (a port of the Apple app's TransfersScreen): running transfers
-// with progress, then the history. "Done" is shown only for
+// with progress ("Active", never filtered), then the history: a search
+// field, a row of filter chips (date, direction, status; apps spec 2,
+// section C) and the matching entries under day headers. Filters live in
+// the model, in memory only. "Done" is shown only for
 // TransferFinished(COMPLETED); a partial transfer says so. Received files
 // stay inside Dropumi (ADR-0013 D4) and leave only through an explicit
 // Open, Share or Save on their row; Delete removes Dropumi's copies after a
@@ -25,7 +28,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,23 +39,41 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -58,6 +81,8 @@ import io.github.dropumi.ReceivedFileActions
 import io.github.dropumi.appstate.AppModel
 import io.github.dropumi.appstate.AppState
 import io.github.dropumi.appstate.HistoryEntry
+import io.github.dropumi.appstate.TransferCalendar
+import io.github.dropumi.appstate.TransferFilter
 import io.github.dropumi.appstate.TransferRecord
 import io.github.dropumi.ui.Confirmation
 import io.github.dropumi.ui.design.DS
@@ -66,6 +91,7 @@ import io.github.dropumi.ui.design.DSIcons
 import io.github.dropumi.ui.design.DSMetrics
 import io.github.dropumi.ui.design.DSProgressBar
 import io.github.dropumi.ui.design.DSRow
+import io.github.dropumi.ui.design.DSTextField
 import io.github.dropumi.ui.design.DSType
 import io.github.dropumi.ui.design.EmptyState
 import io.github.dropumi.ui.design.FileTile
@@ -76,6 +102,9 @@ import io.github.dropumi.ui.design.ScreenHeader
 import io.github.dropumi.ui.design.SectionHeading
 import io.github.dropumi.ui.design.SoftPill
 import io.github.dropumi.ui.design.largeText
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.launch
 
 @Composable
@@ -129,8 +158,25 @@ fun TransfersScreen(state: AppState) {
                 modifier = Modifier.testTag("transfers.empty"),
             )
         }
-        for (record in state.active) TransferCard(record, mayPause = state.transfersMayPause) { model.cancel(record) }
+        if (state.active.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionHeading("Active")
+                for (record in state.active) TransferCard(record, mayPause = state.transfersMayPause) { model.cancel(record) }
+            }
+        }
         if (state.history.isNotEmpty()) {
+            val filter = state.transferFilter
+            // The field's own text: the model's copy is set on every change and
+            // cleared with the filters, so a recreated screen starts from it.
+            var query by rememberSaveable { mutableStateOf(filter.query) }
+            val locale = LocalLocale.current.platformLocale
+            val calendar = remember(locale) { TransferCalendar(ZoneId.systemDefault(), locale) }
+            val sectionsNow = remember(state.history, filter) { System.currentTimeMillis() }
+            val sections = remember(state.history, filter, sectionsNow, calendar) { filter.sections(state.history, sectionsNow, calendar) }
+            fun clearFilters() {
+                query = ""
+                model.clearTransferFilter()
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SectionHeading("Earlier", modifier = Modifier.weight(1f))
@@ -150,39 +196,241 @@ fun TransfersScreen(state: AppState) {
                         modifier = Modifier.testTag("transfers.clear"),
                     )
                 }
-                for (entry in state.history) {
-                    HistoryRow(
-                        entry,
-                        onOpen = { name, context -> open(files, name, model, context) },
-                        onShare = { context -> share(files, entry, model, context) },
-                        onSave = {
-                            if (model.savesToDownloads) {
-                                scope.launch { model.saveToDownloads(entry) }
-                            } else {
-                                savingEntry = entry.id
-                                try {
-                                    folderPicker.launch(files.pickSaveFolder())
-                                } catch (_: ActivityNotFoundException) {
-                                    savingEntry = null
-                                    model.notice("Not saved", "No app on this device can choose a folder.")
-                                }
-                            }
-                        },
-                        onDelete = {
-                            confirmations.ask(
-                                Confirmation(
-                                    title = "Delete these files?",
-                                    message = "Dropumi's copies of the files from this transfer are deleted. " +
-                                        "Copies you saved or shared elsewhere stay there.",
-                                    confirmLabel = "Delete",
-                                    destructive = true,
-                                ) { scope.launch { model.deleteReceived(entry) } },
-                            )
-                        },
+                DSTextField(
+                    query,
+                    {
+                        query = it
+                        model.setTransferFilter(model.state.value.transferFilter.copy(query = it))
+                    },
+                    // A label rather than a placeholder: it shows in the empty field
+                    // like one, and TalkBack always has the field's name.
+                    label = "Search files or devices",
+                    modifier = Modifier.testTag("transfers.search"),
+                )
+                FilterChips(filter, calendar, onChange = model::setTransferFilter)
+                if (sections.isEmpty()) NoMatch(::clearFilters)
+                for (section in sections) {
+                    Text(
+                        section.title,
+                        style = DSType.smallButton,
+                        color = DS.colors.textSecondary,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() }.testTag("transfers.day"),
                     )
+                    for (entry in section.entries) {
+                        HistoryRow(
+                            entry,
+                            onOpen = { name, context -> open(files, name, model, context) },
+                            onShare = { context -> share(files, entry, model, context) },
+                            onSave = {
+                                if (model.savesToDownloads) {
+                                    scope.launch { model.saveToDownloads(entry) }
+                                } else {
+                                    savingEntry = entry.id
+                                    try {
+                                        folderPicker.launch(files.pickSaveFolder())
+                                    } catch (_: ActivityNotFoundException) {
+                                        savingEntry = null
+                                        model.notice("Not saved", "No app on this device can choose a folder.")
+                                    }
+                                }
+                            },
+                            onDelete = {
+                                confirmations.ask(
+                                    Confirmation(
+                                        title = "Delete these files?",
+                                        message = "Dropumi's copies of the files from this transfer are deleted. " +
+                                            "Copies you saved or shared elsewhere stay there.",
+                                        confirmLabel = "Delete",
+                                        destructive = true,
+                                    ) { scope.launch { model.deleteReceived(entry) } },
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+/** The date chips, "Pick a date", and the direction and status menus, in one row that scrolls sideways. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterChips(filter: TransferFilter, calendar: TransferCalendar, onChange: (TransferFilter) -> Unit) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("transfers.filters"),
+    ) {
+        val dates = listOf(
+            Triple("All", TransferFilter.DateFilter.All, "all"),
+            Triple("Today", TransferFilter.DateFilter.Today, "today"),
+            Triple("This week", TransferFilter.DateFilter.Week, "week"),
+            Triple("This month", TransferFilter.DateFilter.Month, "month"),
+        )
+        for ((label, value, tag) in dates) {
+            DateChip(label, filter.date == value, "transfers.filter.$tag") { onChange(filter.copy(date = value)) }
+        }
+        DateChip(
+            ScreenText.pickDateChip(filter.date, calendar.locale),
+            filter.date is TransferFilter.DateFilter.Day,
+            "transfers.filter.pickDate",
+        ) { picking = true }
+        MenuChip(
+            ScreenText.directionChip(filter.direction),
+            active = filter.direction != TransferFilter.DirectionFilter.ALL,
+            options = TransferFilter.DirectionFilter.entries,
+            current = filter.direction,
+            optionLabel = ScreenText::directionOption,
+            tag = "transfers.filter.direction",
+        ) { onChange(filter.copy(direction = it)) }
+        MenuChip(
+            ScreenText.statusChip(filter.status),
+            active = filter.status != TransferFilter.StatusFilter.ALL,
+            options = TransferFilter.StatusFilter.entries,
+            current = filter.status,
+            optionLabel = ScreenText::statusOption,
+            tag = "transfers.filter.status",
+        ) { onChange(filter.copy(status = it)) }
+    }
+    if (picking) {
+        // The Material date picker works in UTC days.
+        val today = calendar.day(System.currentTimeMillis())
+        val initial = (filter.date as? TransferFilter.DateFilter.Day)?.date ?: today
+        val lastSelectable = today.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis < lastSelectable
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { ms ->
+                            val day = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                            onChange(filter.copy(date = TransferFilter.DateFilter.Day(day)))
+                        }
+                        picking = false
+                    },
+                    modifier = Modifier.testTag("transfers.datePicker.ok"),
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { picking = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+}
+
+/** A date chip: one of them is selected at a time. */
+@Composable
+private fun DateChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    val c = DS.colors
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = DSType.smallButton) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = c.surface,
+            labelColor = c.textPrimary,
+            selectedContainerColor = c.accentSoft,
+            selectedLabelColor = c.accentText,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = c.textSecondary,
+            selectedBorderColor = c.accentSoft,
+        ),
+        modifier = Modifier
+            .semantics { stateDescription = if (selected) "Selected" else "Not selected" }
+            .testTag(tag),
+    )
+}
+
+/** A chip that opens a menu of [options]; it reads as the current choice. */
+@Composable
+private fun <T> MenuChip(
+    label: String,
+    active: Boolean,
+    options: List<T>,
+    current: T,
+    optionLabel: (T) -> String,
+    tag: String,
+    onPick: (T) -> Unit,
+) {
+    val c = DS.colors
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = active,
+            onClick = { open = true },
+            label = { Text(label, style = DSType.smallButton) },
+            trailingIcon = {
+                Icon(painterResource(DSIcons.chevron), contentDescription = null, modifier = Modifier.size(16.dp).rotate(90f))
+            },
+            colors = FilterChipDefaults.filterChipColors(
+                containerColor = c.surface,
+                labelColor = c.textPrimary,
+                iconColor = c.textSecondary,
+                selectedContainerColor = c.accentSoft,
+                selectedLabelColor = c.accentText,
+                selectedTrailingIconColor = c.accentText,
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = active,
+                borderColor = c.textSecondary,
+                selectedBorderColor = c.accentSoft,
+            ),
+            modifier = Modifier
+                .semantics {
+                    role = Role.DropdownList
+                    stateDescription = if (open) "Menu shown" else "Menu hidden"
+                }
+                .testTag(tag),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = c.surface) {
+            for (option in options) {
+                val chosen = option == current
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option), style = DSType.body, color = c.textPrimary) },
+                    onClick = {
+                        open = false
+                        onPick(option)
+                    },
+                    trailingIcon = if (chosen) {
+                        { Icon(painterResource(DSIcons.check), contentDescription = null, tint = c.accentText, modifier = Modifier.size(18.dp)) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.semantics { selected = chosen }.testTag("$tag.${optionLabel(option)}"),
+                )
+            }
+        }
+    }
+}
+
+/** History, but none matches the filters. */
+@Composable
+private fun NoMatch(onClear: () -> Unit) {
+    val c = DS.colors
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("transfers.noMatch"),
+    ) {
+        Text("No transfers match", style = DSType.rowTitle, color = c.textPrimary, textAlign = TextAlign.Center)
+        SoftPill("Clear filters", onClear, modifier = Modifier.testTag("transfers.clearFilters"))
     }
 }
 

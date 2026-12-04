@@ -114,6 +114,7 @@ pub async fn run(args: ReceiveArgs, ctx: &Ctx) -> u8 {
             ReceiveConfig {
                 policy,
                 once: args.once,
+                pair_requests: args.pair_requests,
             },
             ctx.root.clone(),
         )

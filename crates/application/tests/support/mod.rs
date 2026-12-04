@@ -21,8 +21,8 @@ use dropumi_application::events::{AppEvent, EventSink};
 use dropumi_application::identity::LocalIdentity;
 use dropumi_application::ports::{
     AdHandle, Advertisement, Clock, Connector, Decision, Discovery, FileSink, FileSource,
-    IdentityStore, IncomingFile, IncomingOffer, Interaction, Listener, SasPrompt, SavedFile,
-    SourceMeta, TrustStore,
+    IdentityStore, IncomingFile, IncomingOffer, Interaction, Listener, SasPrompt, SasPurpose,
+    SavedFile, SourceMeta, TrustStore,
 };
 use dropumi_domain::device::DeviceName;
 use dropumi_domain::discovery::DiscoveredPeer;
@@ -435,6 +435,8 @@ pub struct MemTrust {
     /// `upsert` stores the entry, then reports `NotDurable` (a directory
     /// sync that failed after the commit point).
     pub upsert_not_durable: Arc<AtomicBool>,
+    /// `upsert` fails and stores nothing.
+    pub fail_upsert: Arc<AtomicBool>,
 }
 
 impl MemTrust {
@@ -501,6 +503,7 @@ impl TrustStore for MemTrust {
     }
 
     fn upsert(&self, device: TrustedDevice) -> Result<(), StoreError> {
+        fail_if(&self.fail_upsert)?;
         let mut v = self.devices.lock().unwrap();
         v.retain(|d| d.fingerprint != device.fingerprint);
         v.push(device);
@@ -584,7 +587,11 @@ pub struct Scripted {
     /// How long the user takes to answer the code (paused time).
     pub confirm_delay: Duration,
     pub offers_seen: Arc<AtomicUsize>,
+    /// Every offer the user was asked about.
+    pub offers: Arc<Mutex<Vec<IncomingOffer>>>,
     pub sas_seen: Arc<Mutex<Vec<String>>>,
+    /// Why each code was shown.
+    pub sas_purposes: Arc<Mutex<Vec<SasPurpose>>>,
 }
 
 impl Scripted {
@@ -594,7 +601,9 @@ impl Scripted {
             confirm: Some(true),
             confirm_delay: Duration::ZERO,
             offers_seen: Arc::default(),
+            offers: Arc::default(),
             sas_seen: Arc::default(),
+            sas_purposes: Arc::default(),
         }
     }
 
@@ -617,8 +626,9 @@ impl Scripted {
 }
 
 impl Interaction for Scripted {
-    async fn decide_offer(&self, _offer: &IncomingOffer) -> Decision {
+    async fn decide_offer(&self, offer: &IncomingOffer) -> Decision {
         self.offers_seen.fetch_add(1, Ordering::SeqCst);
+        self.offers.lock().unwrap().push(offer.clone());
         match self.decision {
             Some(d) => d,
             None => std::future::pending().await,
@@ -627,6 +637,7 @@ impl Interaction for Scripted {
 
     async fn confirm_sas(&self, prompt: &SasPrompt) -> bool {
         self.sas_seen.lock().unwrap().push(prompt.code.as_digits());
+        self.sas_purposes.lock().unwrap().push(prompt.purpose);
         if !self.confirm_delay.is_zero() {
             tokio::time::sleep(self.confirm_delay).await;
         }
@@ -711,6 +722,8 @@ pub struct ReceiverSetup {
     pub timeouts: Timeouts,
     /// The first this many `accept` calls fail.
     pub listener_failures: usize,
+    /// Take pair-and-send requests.
+    pub pair_requests: bool,
 }
 
 impl ReceiverSetup {
@@ -728,6 +741,7 @@ impl ReceiverSetup {
             once: true,
             timeouts: Timeouts::default(),
             listener_failures: 0,
+            pair_requests: false,
         }
     }
 
@@ -755,6 +769,7 @@ impl ReceiverSetup {
         let cfg = ReceiveConfig {
             policy: self.policy,
             once: self.once,
+            pair_requests: self.pair_requests,
         };
         let token = cancel.clone();
         let task = tokio::spawn(async move { use_case.run(cfg, token).await });
@@ -781,6 +796,8 @@ pub struct SenderSetup {
     pub timeouts: Timeouts,
     pub discovery: Option<StaticDiscovery>,
     pub connector_buffer: usize,
+    /// Pair and send.
+    pub pair: bool,
 }
 
 impl SenderSetup {
@@ -794,6 +811,7 @@ impl SenderSetup {
             timeouts: Timeouts::default(),
             discovery: None,
             connector_buffer: PIPE,
+            pair: false,
         }
     }
 
@@ -825,6 +843,7 @@ impl SenderSetup {
             paths,
             expect,
             allow_unverified,
+            pair: self.pair,
             throttle_bps: None,
             discover_timeout: Duration::from_millis(10),
             allow_loopback: true,

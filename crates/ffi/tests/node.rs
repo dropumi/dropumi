@@ -33,6 +33,7 @@ fn receive(n: &TestNode, policy: ReceivePolicy, accept: AcceptMode) -> u16 {
             accept,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port
@@ -54,6 +55,7 @@ fn path_item(p: &std::path::Path) -> SendItem {
 fn verified() -> SendOptions {
     SendOptions {
         allow_unverified: false,
+        pair: false,
     }
 }
 
@@ -75,6 +77,93 @@ fn pairing_finished(n: &mut TestNode) -> PairingResult {
         NodeEvent::PairingFinished { result, .. } => result,
         _ => unreachable!(),
     }
+}
+
+/// A send that ends without an answer says which addresses it tried, so the
+/// app can show it in this device's history.
+#[test]
+fn refused_send_lists_the_address_it_tried() {
+    let mut a = node();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let file = write_file(&a.inbox, "x.bin", b"x");
+    a.node
+        .send(to(closed), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.status, TransferStatus::Failed, "{r:?}");
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{closed}"),
+            outcome: dropumi_ffi::DialOutcome::Refused,
+        }]
+    );
+    assert_eq!(r.timeout_phase, None);
+    a.node.shutdown();
+}
+
+/// Connected, but the other side never starts the secure channel: the
+/// address is reported as reached and the timeout as before the handshake.
+#[test]
+fn handshake_timeout_reports_the_phase() {
+    use dropumi_application::config::Timeouts;
+    let mut a = node_with(Setup {
+        timeouts: Timeouts {
+            handshake: Duration::from_millis(500),
+            ..Timeouts::default()
+        },
+        ..Setup::default()
+    });
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let file = write_file(&a.inbox, "x.bin", b"x");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.error, Some(dropumi_ffi::ErrorCode::Timeout), "{r:?}");
+    assert!(
+        matches!(
+            r.timeout_phase,
+            Some(dropumi_ffi::TimeoutPhase::Handshake | dropumi_ffi::TimeoutPhase::PreAuth)
+        ),
+        "{r:?}"
+    );
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{port}"),
+            outcome: dropumi_ffi::DialOutcome::Connected,
+        }]
+    );
+    drop(silent);
+    a.node.shutdown();
+}
+
+#[test]
+fn completed_send_records_the_connected_address() {
+    let (mut a, b) = (node(), node());
+    pair_manually(&a, &b);
+    let port = receive(&b, ReceivePolicy::TrustedOnly, AcceptMode::AutoTrusted);
+    let file = write_file(&a.inbox, "x.bin", b"hello");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let r = finished(&mut a, Direction::Outgoing);
+    assert_eq!(r.status, TransferStatus::Completed, "{r:?}");
+    assert_eq!(
+        r.attempts,
+        vec![dropumi_ffi::DialAttempt {
+            addr: format!("127.0.0.1:{port}"),
+            outcome: dropumi_ffi::DialOutcome::Connected,
+        }]
+    );
+    a.node.shutdown();
+    b.node.shutdown();
 }
 
 #[test]
@@ -131,6 +220,7 @@ fn everyone_offer_prompt_shows_code_and_creates_no_trust() {
             vec![path_item(&file)],
             SendOptions {
                 allow_unverified: true,
+                pair: false,
             },
         )
         .unwrap();
@@ -175,6 +265,122 @@ fn everyone_offer_prompt_shows_code_and_creates_no_trust() {
     assert!(b.node.trusted_devices().unwrap().is_empty());
 }
 
+fn receive_with_pair_requests(n: &TestNode) -> u16 {
+    n.node
+        .start_receiving(ReceiveOptions {
+            policy: ReceivePolicy::TrustedOnly,
+            accept: AcceptMode::AutoTrusted,
+            port: Some(0),
+            advertise: false,
+            pair_requests: true,
+        })
+        .unwrap()
+        .port
+}
+
+/// Pair and send (ADR-0015): one code prompt on the sender, one offer
+/// prompt with the same code on the receiver, `pair_and_accept`, then both
+/// devices trust each other and report `DevicePaired`.
+#[test]
+fn pair_and_send_pairs_both_nodes_and_delivers() {
+    let (mut a, mut b) = (node(), node());
+    let port = receive_with_pair_requests(&b);
+    let data = pattern(200_000, 5);
+    let file = write_file(&a.inbox, "first.bin", &data);
+    a.node
+        .send(
+            to(port),
+            vec![path_item(&file)],
+            SendOptions {
+                allow_unverified: false,
+                pair: true,
+            },
+        )
+        .unwrap();
+    let Prompt::Code {
+        id,
+        code: sender_code,
+        purpose,
+        ..
+    } = a.events.prompt()
+    else {
+        panic!("expected a code prompt");
+    };
+    assert_eq!(purpose, CodePurpose::PairAndSend);
+    a.node.answer_sas(id, true).unwrap();
+    let Prompt::Offer {
+        id,
+        code: Some(receiver_code),
+        pair_request,
+        can_accept_once,
+        ..
+    } = b.events.prompt()
+    else {
+        panic!("expected a pair request with a code");
+    };
+    assert!(pair_request);
+    assert!(!can_accept_once, "Paired only: no accept once");
+    assert_eq!(receiver_code, sender_code);
+    b.node.pair_and_accept(id).unwrap();
+
+    assert_eq!(
+        finished(&mut a, Direction::Outgoing).status,
+        TransferStatus::Completed
+    );
+    assert_eq!(
+        finished(&mut b, Direction::Incoming).status,
+        TransferStatus::Completed
+    );
+    assert_eq!(sha256_file(&b.inbox.join("first.bin")), sha256(&data));
+    // Both reported the pairing before the transfer finished.
+    for n in [&mut a, &mut b] {
+        let paired = n
+            .events
+            .drain()
+            .iter()
+            .any(|e| matches!(e, NodeEvent::DevicePaired { peer, .. } if peer.trusted));
+        assert!(paired, "DevicePaired");
+    }
+    let (ida, idb) = (a.node.identity().unwrap(), b.node.identity().unwrap());
+    assert_eq!(
+        a.node.trusted_devices().unwrap()[0].fingerprint,
+        idb.fingerprint
+    );
+    assert_eq!(
+        b.node.trusted_devices().unwrap()[0].fingerprint,
+        ida.fingerprint
+    );
+}
+
+/// `pair_and_accept` answers pair requests only; an ordinary offer keeps
+/// waiting for `answer_offer`.
+#[test]
+fn pair_and_accept_refuses_an_offer_that_is_not_a_pair_request() {
+    let (mut a, mut b) = (node(), node());
+    pair_manually(&a, &b);
+    let port = receive(&b, ReceivePolicy::TrustedOnly, AcceptMode::Prompt);
+    let file = write_file(&a.inbox, "x.txt", b"x");
+    a.node
+        .send(to(port), vec![path_item(&file)], verified())
+        .unwrap();
+    let Prompt::Offer {
+        id, pair_request, ..
+    } = b.events.prompt()
+    else {
+        panic!("expected an offer");
+    };
+    assert!(!pair_request);
+    assert!(matches!(
+        b.node.pair_and_accept(id),
+        Err(DropumiError::PromptKindMismatch)
+    ));
+    b.node.answer_offer(id, true).unwrap();
+    assert_eq!(
+        finished(&mut a, Direction::Outgoing).status,
+        TransferStatus::Completed
+    );
+}
+
 #[test]
 fn unverified_sender_refused_in_trusted_only() {
     let (mut a, mut b) = (node(), node());
@@ -186,6 +392,7 @@ fn unverified_sender_refused_in_trusted_only() {
             vec![path_item(&file)],
             SendOptions {
                 allow_unverified: true,
+                pair: false,
             },
         )
         .unwrap();
@@ -741,6 +948,7 @@ fn shutdown_idempotent_and_calls_after_fail() {
             accept: AcceptMode::Prompt,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         }),
         Err(DropumiError::ShutDown)
     ));
@@ -863,6 +1071,7 @@ fn listener_may_reenter_node() {
             accept: AcceptMode::Prompt,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port;

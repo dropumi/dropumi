@@ -23,6 +23,8 @@ object Fixtures {
         transferId: String = "aa",
         peer: PeerInfo = peer(),
         code: String? = "123456",
+        pairRequest: Boolean = false,
+        canAcceptOnce: Boolean = false,
         files: List<OfferedFile> = listOf(OfferedFile("Beach-trip.mov", 18_200_000u)),
         fileCount: UInt = files.size.toUInt(),
         expiresAtMs: ULong = inTwoMinutes(),
@@ -31,6 +33,8 @@ object Fixtures {
         transferId = transferId,
         peer = peer,
         code = code,
+        pairRequest = pairRequest,
+        canAcceptOnce = canAcceptOnce,
         files = files,
         fileCount = fileCount,
         totalBytes = files.fold(0uL) { sum, f -> sum + f.size },
@@ -67,6 +71,8 @@ object Fixtures {
         cancelledBy = null,
         cancelCause = null,
         error = if (status == TransferStatus.FAILED) ErrorCode.CONNECTION_LOST else null,
+        timeoutPhase = null,
+        attempts = emptyList(),
     )
 
     fun nearby(name: String, instance: String, hintAlias: String? = null): NearbyPeer =

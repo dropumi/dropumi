@@ -140,6 +140,98 @@ struct ChevronView: View {
     }
 }
 
+/// The result of the last send, at the bottom of every tab. It goes after
+/// 6 s, unless VoiceOver is running: then it stays until dismissed.
+struct ToastHost: View {
+    @Bindable var model: AppModel
+    @Environment(Router.self) private var router
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    var body: some View {
+        if let toast = model.toast {
+            ToastView(toast: toast, view: { open(toast) }, dismiss: { model.dismissToast() })
+                .padding(.horizontal, 16)
+                #if os(iOS)
+                // Above the floating tab bar.
+                .padding(.bottom, 72)
+                #else
+                .padding(.bottom, 16)
+                #endif
+                .frame(maxWidth: 560)
+                // Slides in fully opaque: a fade would leave its text faint
+                // for the first moments it is on screen.
+                .transition(.move(edge: .bottom))
+                .task(id: toast.id) {
+                    AccessibilityNotification.Announcement("\(toast.title). \(toast.message)").post()
+                    guard !voiceOver, !toast.staysUntilDismissed else { return }
+                    // Under UI tests the toast stays longer: a test audits the
+                    // toast before tapping it, which takes more than 6 s on a
+                    // slow simulator (CI). Release builds always use 6 s.
+                    try? await Task.sleep(for: .seconds(TestHost.isActive ? 120 : 6))
+                    if model.toast?.id == toast.id { model.dismissToast() }
+                }
+        }
+    }
+
+    private func open(_ toast: Toast) {
+        if toast.action == .pairAgain {
+            Task { await model.pairAgain() }
+            return
+        }
+        model.dismissToast()
+        // A tab switch only, never with a path change (Router.switchTab).
+        if toast.action == .openTransfers { router.tab = .transfers }
+    }
+}
+
+private struct ToastView: View {
+    let toast: Toast
+    let view: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: toast.style == .success ? "checkmark.circle.fill" : Icons.warning)
+                .font(.system(size: 22))
+                .foregroundStyle(toast.style == .success ? DS.success : DS.danger)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: toast.title).font(DSFont.rowTitle).foregroundStyle(DS.textPrimary)
+                Text(verbatim: toast.message).font(DSFont.meta).foregroundStyle(DS.textSecondary)
+            }
+            Spacer(minLength: 4)
+            if toast.action == .pairAgain {
+                Button("Pair again", action: view)
+                    .buttonStyle(TextLinkButtonStyle())
+                    .accessibilityIdentifier("toast.pairAgain")
+            } else if toast.action != nil {
+                Button("View", action: view)
+                    .buttonStyle(TextLinkButtonStyle())
+                    .accessibilityIdentifier("toast.view")
+            }
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .foregroundStyle(DS.textSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Dismiss"))
+            .accessibilityIdentifier("toast.dismiss")
+        }
+        .padding(.leading, 16)
+        .padding(.vertical, 6)
+        // The shadow is the card's only, never the text's.
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(DS.surface)
+                .shadow(color: .black.opacity(0.12), radius: 12, y: 4))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(DS.border))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("toast")
+    }
+}
+
 /// The banner at the top of the window.
 struct BannerHost: View {
     @Bindable var model: AppModel
@@ -258,8 +350,7 @@ struct ThisDeviceSummary: View {
 
     var body: some View {
         Button {
-            router.tab = .settings
-            router.settingsPath = [.thisDevice]
+            router.openThisDevice()
         } label: {
             HStack(spacing: 10) {
                 DeviceAvatar(symbol: Icons.device, size: 34)

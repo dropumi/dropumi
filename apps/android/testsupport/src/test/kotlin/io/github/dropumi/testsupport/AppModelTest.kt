@@ -14,11 +14,14 @@ import io.github.dropumi.appstate.HistoryStore
 import io.github.dropumi.appstate.MemorySettingsStore
 import io.github.dropumi.appstate.OutgoingFile
 import io.github.dropumi.appstate.PairingFlow
-import io.github.dropumi.appstate.PendingShare
-import io.github.dropumi.appstate.Route
 import io.github.dropumi.appstate.PeerLabel
+import io.github.dropumi.appstate.PendingShare
 import io.github.dropumi.appstate.PromptArming
 import io.github.dropumi.appstate.ReceiveVisibility
+import io.github.dropumi.appstate.Route
+import io.github.dropumi.appstate.Toast
+import io.github.dropumi.appstate.TransferCalendar
+import io.github.dropumi.appstate.TransferFilter
 import io.github.dropumi.appstate.TransferPhase
 import io.github.dropumi.appstate.promptId
 import io.github.dropumi.core.discovery.AdvertiseState
@@ -32,6 +35,7 @@ import io.github.dropumi.core.files.ExportResult
 import io.github.dropumi.core.files.ReceivedExporter
 import io.github.dropumi.core.files.ReceivedFile
 import io.github.dropumi.ffi.AcceptMode
+import io.github.dropumi.ffi.CancelledBy
 import io.github.dropumi.ffi.ConfigProblem
 import io.github.dropumi.ffi.Direction
 import io.github.dropumi.ffi.DropumiException
@@ -50,6 +54,7 @@ import io.github.dropumi.ffi.ReceiverStopReason
 import io.github.dropumi.ffi.SendItem
 import io.github.dropumi.ffi.SendTarget
 import io.github.dropumi.ffi.ServiceAd
+import io.github.dropumi.ffi.TransferResult
 import io.github.dropumi.ffi.TransferStatus
 import java.io.File
 import java.nio.file.Files
@@ -63,6 +68,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -104,16 +110,21 @@ class AppModelTest {
      * configuration). [io] is the test's own scheduler unless a test needs a
      * fake call to block on a real thread (CallGate).
      */
-    private fun TestScope.makeModel(io: CoroutineDispatcher = StandardTestDispatcher(testScheduler)): Setup {
+    private fun TestScope.makeModel(
+        io: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        settings: MemorySettingsStore = MemorySettingsStore(sdkInt = 36),
+        deviceNameSuggestion: () -> String? = { null },
+    ): Setup {
         val root = Files.createTempDirectory("dropumi-appmodel").toFile().also(roots::add)
         val core = FakeCoreClient()
         val model = AppModel(
             core = core,
-            settings = MemorySettingsStore(sdkInt = 36),
+            settings = settings,
             historyStore = HistoryStore(File(root, "app/history.json")),
             scope = modelScope(),
             io = io,
             clock = { testScheduler.currentTime },
+            deviceNameSuggestion = deviceNameSuggestion,
         )
         return Setup(model, core, root)
     }
@@ -219,6 +230,24 @@ class AppModelTest {
             assertTrue(code.name, text.title.isNotEmpty() && text.message.isNotEmpty())
         }
         assertTrue(ErrorCatalog.text(ErrorCode.PEER_IDENTITY_MISMATCH).isSecurity)
+    }
+
+    /** ADR-0015: a receiver without pair and send, and a receiver that takes only paired devices. */
+    @Test
+    fun pairAndSendErrorsSayWhatToDo() {
+        val unsupported = ErrorCatalog.text(ErrorCode.PAIR_REQUEST_UNSUPPORTED)
+        assertEquals("Update Dropumi on the other device", unsupported.title)
+        assertEquals(
+            "That device runs an older Dropumi that can't pair while sending. Open Pair a device on both devices instead.",
+            unsupported.message,
+        )
+        assertFalse(unsupported.isSecurity)
+        val refused = ErrorCatalog.text(ErrorCode.NOT_AUTHORIZED)
+        assertEquals("Only paired devices", refused.title)
+        assertEquals(
+            "The other device only accepts files from devices it has paired with. Open Pair a device on both devices.",
+            refused.message,
+        )
     }
 
     @Test
@@ -413,7 +442,7 @@ class AppModelTest {
         s.model.finishOnboarding()
         // Not advertised until the NSD host-label gate opens (ADR-0013 D5).
         assertEquals(
-            FakeCoreClient.Call.StartReceiving(ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, false)),
+            FakeCoreClient.Call.StartReceiving(ReceiveOptions(ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, false, true)),
             s.core.calls.first(),
         )
         assertEquals(ReceiveVisibility.PAIRED_ONLY, s.model.state.value.visibility)
@@ -470,7 +499,7 @@ class AppModelTest {
         val folder = File(s.outgoing, "copy-1").also { it.mkdirs() }
         val copy = File(folder, "photo.heic").also { it.writeBytes(byteArrayOf(1, 2, 3)) }
         s.model.addToDraft(listOf(OutgoingFile("photo.heic", 3u, OutgoingFile.Source.Path(copy.path, folder.path))))
-        s.model.sendDraft(SendTarget.Nearby("dropumi-00000001"), "Pixel 8", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("dropumi-00000001"), "Pixel 8", pair = false)
         advanceUntilIdle()
         assertTrue(s.model.state.value.draft.isEmpty())
         assertEquals(1, s.model.state.value.active.size)
@@ -489,7 +518,7 @@ class AppModelTest {
         val s = makeModel()
         val file = File(s.outgoing, "x.bin").also { it.writeBytes(byteArrayOf(1)) }
         s.model.addToDraft(listOf(OutgoingFile("x.bin", 1u, OutgoingFile.Source.Path(file.path))))
-        s.model.sendDraft(SendTarget.Nearby("i"), "X", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "X", pair = false)
         val record = s.model.state.value.active.first()
         s.model.cancel(record)
         advanceUntilIdle()
@@ -725,9 +754,9 @@ class AppModelTest {
         assertNull(s.model.state.value.banner)
     }
 
-    /** ADR-0013 D3: the name onboarding suggests is only the core's own `Dropumi-XXXX`. */
+    /** Without a name from the OS, onboarding starts with the identity's current name. */
     @Test
-    fun defaultNameComesOnlyFromCore() = runTest {
+    fun withoutAnOsNameOnboardingSuggestsTheCurrentName() = runTest {
         val s = makeModel()
         assertNull(s.model.state.value.suggestedDeviceName)
         s.model.refreshIdentity()
@@ -764,6 +793,16 @@ class AppModelTest {
             advertising = advertising,
         )
         return Setup(model, core, root)
+    }
+
+    /** On the observed pair (API 36, module 372038420) the app advertises, so other devices list it. */
+    @Test
+    fun observedPairReceivesWithAdvertiseTrue() = runTest {
+        val adapter = NsdAdapterCore(RegistrationPort(), HostLabelGate.OBSERVED, 36, 372_038_420L, { listOf("192.168.1.5") })
+        val s = makeModel(adapter)
+        s.model.start()
+        s.model.finishOnboarding()
+        assertTrue(s.core.starts().single().options.advertise)
     }
 
     /** Where the gate is closed, the core is told not to advertise, and the UI says browse-only. */
@@ -890,7 +929,7 @@ class AppModelTest {
         val docs = FakeDocuments(folder)
         val s = makeModel(docs, PendingShare())
         s.model.addDocuments(listOf("content://com.example.files/note.txt", "content://com.example.files/pipe"))
-        s.model.sendDraft(SendTarget.Nearby("i"), "X", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "X", pair = false)
         val send = s.core.calls.single() as FakeCoreClient.Call.Send
         assertTrue(send.items[0] is SendItem.Stream)
         assertEquals(listOf(File(folder, "pipe").path), send.paths)
@@ -919,7 +958,7 @@ class AppModelTest {
                 NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.FAILED, transferId = null)),
             )
         }
-        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", pair = false)
         advanceUntilIdle()
         assertTrue("the send was made", s.core.calls.any { it is FakeCoreClient.Call.Send })
         assertTrue("no transfer is left connecting", s.model.state.value.active.isEmpty())
@@ -942,7 +981,7 @@ class AppModelTest {
                 NodeEvent.OfferSent(op, "bb", Fixtures.peer(trusted = true, alias = "Maya"), 1u, 1u),
             )
         }
-        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         advanceUntilIdle()
         val record = s.model.state.value.active.single()
         assertEquals("bb", record.transferId)
@@ -966,7 +1005,7 @@ class AppModelTest {
             List(500) { NodeEvent.FileSent(op, "bb", it.toUInt(), FileStatus.STORED) } +
                 NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.COMPLETED, "bb"))
         }
-        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", allowUnverified = false)
+        s.model.sendDraft(SendTarget.Nearby("i"), "Maya", pair = false)
         advanceUntilIdle()
         assertTrue(s.model.state.value.active.isEmpty())
         assertEquals(HistoryEntry.Outcome.COMPLETED, s.model.state.value.history.single().outcome)
@@ -1036,7 +1075,7 @@ class AppModelTest {
     }
 
     /** The receiver's settings as the core resumes it after a window: those it had (Paired only, ask). */
-    private val resumedReceiver = ReceiverInfo(47_321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null)
+    private val resumedReceiver = ReceiverInfo(47_321u, null, ReceivePolicy.TrustedOnly, AcceptMode.PROMPT, null, true)
 
     /**
      * A model that receives (Paired only) and has opened a pairing window,
@@ -1553,5 +1592,624 @@ class AppModelTest {
         assertTrue("a name that is not a single component is left alone", outside.exists())
         outside.delete()
         assertTrue(s.model.state.value.history.first().savedAs.isEmpty())
+    }
+
+    // Pair and send (ADR-0015)
+
+    private fun Setup.draftOneFile() {
+        val file = File(outgoing, "x.bin").also { it.writeBytes(byteArrayOf(1)) }
+        model.addToDraft(listOf(OutgoingFile("x.bin", 1u, OutgoingFile.Source.Path(file.path))))
+    }
+
+    private fun FakeCoreClient.sends() = calls.filterIsInstance<FakeCoreClient.Call.Send>()
+
+    // "Pair again": the other device removed the pairing; this one still had it.
+
+    /**
+     * As the real core does it: the refusal replaces the responder's Hello, so no
+     * Connected event comes first. [trusted]: this device has Maya paired, and the
+     * nearby row's hint names her (the send pins her key). [twins]: a second paired
+     * device shares the hint, so the send pins nobody.
+     */
+    private suspend fun Setup.refusedSend(trusted: Boolean, twins: Boolean = false): ULong {
+        if (trusted) {
+            core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya")
+            if (twins) core.trustFingerprint("ZYXWVUTS" + "A".repeat(44), "Twin")
+            model.refreshTrusted()
+        }
+        val hintAlias = if (trusted && !twins) "Maya" else null
+        model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya", "dropumi-00000003", hintAlias = hintAlias))))
+        draftOneFile()
+        model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya", pair = true)
+        val op = requireNotNull(model.state.value.active.first().operation)
+        model.apply(
+            listOf(
+                NodeEvent.TransferFinished(
+                    op, Direction.OUTGOING,
+                    Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),
+                ),
+            ),
+        )
+        return op
+    }
+
+    @Test
+    fun notAuthorizedFromAPairedDeviceOffersPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        val toast = requireNotNull(s.model.state.value.toast)
+        assertEquals(Toast.Action.PAIR_AGAIN, toast.action)
+        assertEquals("“Maya” no longer trusts this device", toast.title)
+        assertTrue(toast.staysUntilDismissed)
+    }
+
+    @Test
+    fun pairAgainForgetsTheDeviceAndResendsWithPair() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        s.model.pairAgain()
+        advanceUntilIdle()
+        val calls = s.core.calls
+        val untrust = calls.indexOfFirst { it is FakeCoreClient.Call.Untrust }
+        val resend = calls.indexOfLast { it is FakeCoreClient.Call.Send }
+        assertTrue("forget first, then send", untrust in 0 until resend)
+        val send = calls[resend] as FakeCoreClient.Call.Send
+        assertTrue(send.pair)
+        assertFalse(send.allowUnverified)
+        assertEquals("the same files", listOf("x.bin"), send.paths.map { File(it).name })
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun notAuthorizedFromAnUnpairedDeviceKeepsTheCatalogToast() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = false)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
+    @Test
+    fun aHintNamingTwoPairedDevicesDoesNotOfferPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true, twins = true)
+        assertEquals("the send pinned no key", Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
+    @Test
+    fun aSecondRefusalDoesNotOfferPairAgain() = runTest {
+        val s = makeModel()
+        s.refusedSend(trusted = true)
+        s.model.pairAgain()
+        advanceUntilIdle()
+        val op = requireNotNull(s.model.state.value.active.first().operation)
+        s.model.apply(
+            listOf(
+                NodeEvent.TransferFinished(
+                    op, Direction.OUTGOING,
+                    Fixtures.result(TransferStatus.FAILED).copy(error = ErrorCode.NOT_AUTHORIZED),
+                ),
+            ),
+        )
+        assertEquals("no loop", Toast.Action.OPEN_TRANSFERS, s.model.state.value.toast?.action)
+    }
+
+    /** A device that is not paired is asked to pair; a device that looks like a paired one is not. Never allowUnverified. */
+    @Test
+    fun sendingToAnUnpairedDeviceAsksToPair() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Pixel 8", "dropumi-00000003"))
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Studio Mac", "dropumi-00000002", hintAlias = "Studio Mac"))
+        s.draftOneFile()
+        s.model.sendDraft(SendTarget.Address("192.0.2.1:47321", null), "192.0.2.1", pair = true)
+        val sends = s.core.sends()
+        assertEquals(listOf(true, false, true), sends.map { it.pair })
+        assertTrue("never a plain unverified send", sends.none { it.allowUnverified })
+        assertEquals(SendTarget.Nearby("dropumi-00000003"), sends[0].target)
+        assertEquals(SendTarget.Nearby("dropumi-00000002"), sends[1].target)
+    }
+
+    private fun pairRequest(canAcceptOnce: Boolean = false) =
+        Fixtures.offer(id = 4u, transferId = "pp", pairRequest = true, canAcceptOnce = canAcceptOnce)
+
+    /** Pair & accept, like Accept, counts only once the prompt is armed, and nothing is answered by itself. */
+    @Test
+    fun pairAndAcceptCallsTheCoreOnlyOnceArmed() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.OfferReceived("pp", Fixtures.peer(), 1u, 10u), NodeEvent.PromptOpened(pairRequest())))
+        advanceUntilIdle()
+        assertTrue("never answered by itself", s.core.calls.isEmpty())
+        s.model.pairAndAccept(pairRequest())
+        assertTrue("not armed yet", s.core.calls.isEmpty())
+        s.model.armCurrentPrompt()
+        s.model.pairAndAccept(pairRequest())
+        assertEquals(listOf(FakeCoreClient.Call.PairAndAccept(4u)), s.core.calls)
+        assertEquals(setOf(4uL), s.model.state.value.answered)
+        // Already answered: a second tap does nothing.
+        s.model.pairAndAccept(pairRequest())
+        s.model.answer(pairRequest(), yes = false)
+        assertEquals(1, s.core.calls.size)
+        assertTrue("trust is the core's, never the app's", s.core.calls.none { it is FakeCoreClient.Call.Trust })
+    }
+
+    @Test
+    fun acceptOnceAndDeclineAnswerThePairRequest() = runTest {
+        val once = makeModel()
+        once.model.apply(listOf(NodeEvent.PromptOpened(pairRequest(canAcceptOnce = true))))
+        once.model.armCurrentPrompt()
+        once.model.answer(pairRequest(canAcceptOnce = true), yes = true)
+        assertEquals(listOf(FakeCoreClient.Call.AnswerOffer(4u, true)), once.core.calls)
+
+        val decline = makeModel()
+        decline.model.apply(listOf(NodeEvent.PromptOpened(pairRequest())))
+        // Decline is never held back by the arming.
+        decline.model.answer(pairRequest(), yes = false)
+        assertEquals(listOf(FakeCoreClient.Call.AnswerOffer(4u, false)), decline.core.calls)
+    }
+
+    /** Pair & accept is only for a pair request: an ordinary offer is never answered with it. */
+    @Test
+    fun pairAndAcceptIgnoresOrdinaryOffers() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PromptOpened(Fixtures.offer())))
+        s.model.armCurrentPrompt()
+        s.model.pairAndAccept(Fixtures.offer())
+        assertTrue(s.core.calls.isEmpty())
+    }
+
+    @Test
+    fun secondTapWhilePairingAndAcceptingDoesNothing() = runTest {
+        val s = makeModel(io = Dispatchers.IO)
+        s.model.apply(listOf(NodeEvent.PromptOpened(pairRequest(canAcceptOnce = true))))
+        s.model.armCurrentPrompt()
+        val gate = s.core.holdNext("pairAndAccept")
+        val pairing = async { s.model.pairAndAccept(pairRequest(canAcceptOnce = true)) }
+        gate.reached()
+        assertEquals(setOf(4uL), s.model.state.value.answering)
+        s.model.pairAndAccept(pairRequest(canAcceptOnce = true))
+        s.model.answer(pairRequest(canAcceptOnce = true), yes = true)
+        s.model.back()
+        gate.open()
+        pairing.await()
+        assertEquals(listOf(FakeCoreClient.Call.PairAndAccept(4u)), s.core.calls)
+    }
+
+    @Test
+    fun pairAndAcceptForAClosedPromptRemovesIt() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PromptOpened(pairRequest())))
+        s.model.armCurrentPrompt()
+        s.core.failures["pairAndAccept"] = DropumiException.PromptNotFound()
+        s.model.pairAndAccept(pairRequest())
+        assertTrue(s.model.state.value.prompts.isEmpty())
+        assertNull(s.model.state.value.banner)
+    }
+
+    @Test
+    fun receivingStartsWithPairRequestsFromSettings() = runTest {
+        val on = makeModel()
+        assertTrue("on by default", on.model.state.value.pairRequests)
+        on.model.finishOnboarding()
+        assertTrue(on.core.starts().single().options.pairRequests)
+        assertEquals(true, on.model.state.value.receiver?.pairRequests)
+
+        val off = makeModel(settings = MemorySettingsStore(sdkInt = 36).apply { pairRequests = false })
+        assertFalse(off.model.state.value.pairRequests)
+        off.model.finishOnboarding()
+        assertFalse(off.core.starts().single().options.pairRequests)
+    }
+
+    /** The switch changes only the pair-request setting of a running receiver (no policy call, so Everyone's 10 minutes are not restarted). */
+    @Test
+    fun pairRequestsSwitchChangesTheRunningReceiver() = runTest {
+        val settings = MemorySettingsStore(sdkInt = 36)
+        val s = makeModel(settings = settings)
+        s.model.finishOnboarding()
+        s.model.setPairRequests(false)
+        assertFalse(settings.pairRequests)
+        assertFalse(s.model.state.value.pairRequests)
+        assertEquals(FakeCoreClient.Call.SetPairRequests(false), s.core.calls.last())
+        assertEquals(false, s.model.state.value.receiver?.pairRequests)
+        assertTrue(s.core.calls.none { it is FakeCoreClient.Call.SetReceivePolicy })
+        assertEquals(1, s.core.starts().size)
+        // Not receiving: only the setting changes; the next receiver starts with it.
+        s.model.setVisibility(ReceiveVisibility.OFF)
+        val calls = s.core.calls.size
+        s.model.setPairRequests(true)
+        assertEquals(calls, s.core.calls.size)
+        assertTrue(settings.pairRequests)
+        assertNull(s.model.state.value.banner)
+    }
+
+    /** A receiver the core started with an older pair-request setting is brought in line. */
+    @Test
+    fun staleReceiverIsReconciledWithThePairRequestSetting() = runTest {
+        val (s, window) = receivingWithAPairingWindow()
+        s.model.setPairRequests(false)
+        runCurrent()
+        assertTrue("the core refuses receiver changes during the window", s.core.calls.none { it is FakeCoreClient.Call.SetPairRequests })
+        s.model.apply(listOf(NodeEvent.PairingFinished(window, PairingResult.Cancelled)))
+        // The core resumes the receiver with the settings it had: pair requests on.
+        s.model.apply(listOf(NodeEvent.ReceiverStarted(resumedReceiver)))
+        runCurrent()
+        assertEquals(FakeCoreClient.Call.SetPairRequests(false), s.core.calls.last())
+        assertTrue("the policy already matched", s.core.calls.none { it is FakeCoreClient.Call.SetReceivePolicy })
+        assertEquals(false, s.model.state.value.receiver?.pairRequests)
+    }
+
+    /** On the receiver side (no operation): the paired list is refreshed and a banner says so. */
+    @Test
+    fun devicePairedByAPairRequestShowsABannerAndRefreshesThePairedList() = runTest {
+        val s = makeModel()
+        s.core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya's phone")
+        assertTrue(s.model.state.value.trusted.isEmpty())
+        s.model.apply(listOf(NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya's phone"))))
+        advanceUntilIdle()
+        assertEquals(1, s.model.state.value.trusted.size)
+        val banner = requireNotNull(s.model.state.value.banner)
+        assertEquals(Banner.Style.INFO, banner.style)
+        assertEquals("Paired with “Maya's phone”", banner.title)
+        assertEquals("You can now send files to each other without a code.", banner.message)
+    }
+
+    /** On the sender side: no banner; the send's toast says it ("Paired and sent to …"). The paired list is still refreshed. */
+    @Test
+    fun devicePairedBySendingShowsNoBanner() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(Fixtures.nearby("Pixel 8", "dropumi-00000003"))
+        val op = requireNotNull(s.model.state.value.active.single().operation)
+        s.core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Pixel 8")
+        s.model.apply(listOf(NodeEvent.DevicePaired(op, Fixtures.peer(name = "Pixel 8", trusted = true, alias = "Pixel 8"))))
+        advanceUntilIdle()
+        assertNull(s.model.state.value.banner)
+        assertNull("no toast before the send ends", s.model.state.value.toast)
+        assertEquals(1, s.model.state.value.trusted.size)
+    }
+
+    // Paired labels after pair and send (found on real devices: Mac and Galaxy)
+
+    @Test
+    fun devicePairedRefreshesNearbyLabels() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001"))))
+        assertNull(s.model.state.value.nearby.single().hintAlias)
+        // The core now works out the label from the new trust entry.
+        s.core.emit(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001", hintAlias = "Maya")))
+        s.model.apply(listOf(NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya"))))
+        advanceUntilIdle()
+        assertEquals("Maya", s.model.state.value.nearby.single().hintAlias)
+    }
+
+    @Test
+    fun aTrustChangeRefreshesNearbyLabels() = runTest {
+        val s = makeModel()
+        s.model.apply(listOf(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001", hintAlias = "Maya"))))
+        s.core.emit(NodeEvent.PeerFound(Fixtures.nearby("Maya's phone", "dropumi-00000001")))
+        s.model.refreshTrusted()
+        assertNull("a forgotten device is no longer labelled paired", s.model.state.value.nearby.single().hintAlias)
+    }
+
+    @Test
+    fun pairAndSendHistoryUsesThePairedNameWhenReceiving() = runTest {
+        val s = makeModel()
+        s.model.apply(
+            listOf(
+                NodeEvent.OfferReceived("aa", Fixtures.peer(), 1u, 10u),
+                NodeEvent.DevicePaired(null, Fixtures.peer(trusted = true, alias = "Maya")),
+                NodeEvent.TransferFinished(null, Direction.INCOMING, Fixtures.result(TransferStatus.COMPLETED)),
+            ),
+        )
+        val entry = s.model.state.value.history.first()
+        assertEquals("Maya", entry.peerName)
+        assertTrue(entry.peerVerified)
+    }
+
+    @Test
+    fun pairAndSendHistoryUsesThePairedNameWhenSending() = runTest {
+        val s = makeModel()
+        s.draftOneFile()
+        s.model.sendDraft(SendTarget.Nearby("dropumi-00000003"), "Maya's phone", pair = true)
+        val op = requireNotNull(s.model.state.value.active.first().operation)
+        s.model.apply(
+            listOf(
+                NodeEvent.OfferSent(op, "bb", Fixtures.peer(), 1u, 1u),
+                NodeEvent.DevicePaired(op, Fixtures.peer(trusted = true, alias = "Maya")),
+                NodeEvent.TransferFinished(op, Direction.OUTGOING, Fixtures.result(TransferStatus.COMPLETED, "bb")),
+            ),
+        )
+        val entry = s.model.state.value.history.first()
+        assertEquals("Maya", entry.peerName)
+        assertTrue(entry.peerVerified)
+    }
+
+    /** The pairing screen shows its own result card: no banner for its request. */
+    @Test
+    fun devicePairedByThePairingScreenShowsNoBanner() = runTest {
+        val s = makeModel()
+        s.model.pair(SendTarget.Nearby("dropumi-00000001"), "Maya's phone")
+        val op = requireNotNull(s.model.state.value.pairing).operation
+        s.core.trustFingerprint(Fixtures.PEER_FINGERPRINT, "Maya's phone")
+        s.model.apply(listOf(NodeEvent.DevicePaired(op, Fixtures.peer(trusted = true, alias = "Maya's phone"))))
+        advanceUntilIdle()
+        assertNull(s.model.state.value.banner)
+        assertEquals("the paired list is still refreshed", 1, s.model.state.value.trusted.size)
+    }
+
+    // Device names (apps spec 2, section A)
+
+    @Test
+    fun onboardingPrefillsTheOsName() = runTest {
+        val s = makeModel(deviceNameSuggestion = { "  Maya's phone " })
+        assertEquals("Maya's phone", s.model.state.value.suggestedDeviceName)
+        s.model.refreshIdentity()
+        assertEquals("the OS's name comes first", "Maya's phone", s.model.state.value.suggestedDeviceName)
+        assertTrue("nothing is renamed by itself", s.core.calls.none { it is FakeCoreClient.Call.SetDeviceName })
+    }
+
+    @Test
+    fun aMissingOrBlankOsNameFallsBackToTheCurrentName() = runTest {
+        for (suggestion in listOf<String?>(null, "", "   \t")) {
+            val s = makeModel(deviceNameSuggestion = { suggestion })
+            assertNull(s.model.state.value.osDeviceName)
+            s.model.refreshIdentity()
+            assertEquals("Dropumi-1A2B", s.model.state.value.suggestedDeviceName)
+            assertNull(s.model.state.value.deviceNameOffer)
+        }
+    }
+
+    @Test
+    fun thisDeviceOffersTheOsNameOnlyForADefaultName() = runTest {
+        val s = makeModel(deviceNameSuggestion = { "Galaxy A54" })
+        assertNull("no identity yet", s.model.state.value.deviceNameOffer)
+        s.model.refreshIdentity()
+        assertEquals("Galaxy A54", s.model.state.value.deviceNameOffer)
+        s.model.renameDevice("Kitchen tablet")
+        assertNull("a name the user chose is kept", s.model.state.value.deviceNameOffer)
+        s.model.renameDevice("Dropumi-3FA9")
+        assertEquals("Galaxy A54", s.model.state.value.deviceNameOffer)
+    }
+
+    @Test
+    fun usingTheOfferedNameCallsSetNameWithIt() = runTest {
+        val s = makeModel(deviceNameSuggestion = { "Galaxy A54" })
+        s.model.refreshIdentity()
+        s.model.useOfferedDeviceName()
+        assertEquals(listOf(FakeCoreClient.Call.SetDeviceName("Galaxy A54")), s.core.calls.filterIsInstance<FakeCoreClient.Call.SetDeviceName>())
+        assertEquals("Galaxy A54", s.model.state.value.identity?.name)
+        assertNull(s.model.state.value.deviceNameOffer)
+        // Not a default name any more: a second tap does nothing.
+        s.model.useOfferedDeviceName()
+        assertEquals(1, s.core.calls.count { it is FakeCoreClient.Call.SetDeviceName })
+    }
+
+    // Send-result toasts (apps spec 2, section B)
+
+    private fun result(
+        status: TransferStatus,
+        stored: UInt = 0u,
+        failed: UInt = 0u,
+        error: ErrorCode? = null,
+        cancelledBy: CancelledBy? = null,
+    ): TransferResult = Fixtures.result(status).copy(filesStored = stored, filesFailed = failed, error = error, cancelledBy = cancelledBy)
+
+    /** Sends one file to "Pixel 8" (pairing first if [paired]) and finishes it with [result]; returns the toast. */
+    private suspend fun Setup.sendAndFinish(result: TransferResult, paired: Boolean = false, name: String = "Pixel 8"): Toast? {
+        draftOneFile()
+        model.sendDraft(SendTarget.Nearby("dropumi-00000003"), name, pair = true)
+        val op = requireNotNull(model.state.value.active.first().operation)
+        if (paired) model.apply(listOf(NodeEvent.DevicePaired(op, Fixtures.peer(name = name, trusted = true, alias = name))))
+        model.apply(listOf(NodeEvent.TransferFinished(op, Direction.OUTGOING, result)))
+        return model.state.value.toast
+    }
+
+    @Test
+    fun completedSendShowsASuccessToast() = runTest {
+        val s = makeModel()
+        val one = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u)))
+        assertEquals(Toast.Style.SUCCESS, one.style)
+        assertEquals("Sent to “Pixel 8”", one.title)
+        assertEquals("1 file sent and checked.", one.message)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, one.action)
+        val three = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 3u)))
+        assertEquals("3 files sent and checked.", three.message)
+        assertNull("a send's toast is not a banner", s.model.state.value.banner)
+    }
+
+    @Test
+    fun pairedSendSaysPairedAndSent() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 2u), paired = true))
+        assertEquals(Toast.Style.SUCCESS, toast.style)
+        assertEquals("Paired and sent to “Pixel 8”", toast.title)
+        assertEquals("2 files sent and checked.", toast.message)
+        assertNull("no Paired with banner for a send", s.model.state.value.banner)
+        // The next send to the same device was not paired by it.
+        assertEquals("Sent to “Pixel 8”", s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u))?.title)
+    }
+
+    @Test
+    fun partialSendShowsAFailureToast() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED_WITH_FAILURES, stored = 2u, failed = 1u)))
+        assertEquals(Toast.Style.FAILURE, toast.style)
+        assertEquals("Some files weren't sent", toast.title)
+        assertEquals("2 of 3 files arrived at “Pixel 8”.", toast.message)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, toast.action)
+    }
+
+    @Test
+    fun declinedSendShowsAFailureToast() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.REJECTED)))
+        assertEquals(Toast.Style.FAILURE, toast.style)
+        assertEquals("Declined by “Pixel 8”", toast.title)
+        assertEquals("Nothing was sent.", toast.message)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, toast.action)
+    }
+
+    @Test
+    fun failedSendShowsTheCatalogsMessage() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.FAILED, error = ErrorCode.CONNECTION_LOST)))
+        assertEquals(Toast.Style.FAILURE, toast.style)
+        assertEquals("Not sent to “Pixel 8”", toast.title)
+        assertEquals("The connection dropped. Check that both devices are on the same network.", toast.message)
+        assertEquals(ErrorCatalog.text(ErrorCode.CONNECTION_LOST).message, toast.message)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, toast.action)
+        val unauthorized = requireNotNull(s.sendAndFinish(result(TransferStatus.FAILED, error = ErrorCode.NOT_AUTHORIZED)))
+        assertEquals(ErrorCatalog.text(ErrorCode.NOT_AUTHORIZED).message, unauthorized.message)
+    }
+
+    @Test
+    fun sendCancelledByThePeerShowsAFailureToast() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.CANCELLED, cancelledBy = CancelledBy.PEER)))
+        assertEquals(Toast.Style.FAILURE, toast.style)
+        assertEquals("Cancelled by “Pixel 8”", toast.title)
+        assertEquals("The other device stopped the transfer.", toast.message)
+        assertEquals(Toast.Action.OPEN_TRANSFERS, toast.action)
+    }
+
+    @Test
+    fun sendCancelledHereShowsNoToast() = runTest {
+        val s = makeModel()
+        assertNull(s.sendAndFinish(result(TransferStatus.CANCELLED, cancelledBy = CancelledBy.LOCAL)))
+        assertEquals("still in the history", 1, s.model.state.value.history.size)
+    }
+
+    @Test
+    fun incomingTransfersShowNoToast() = runTest {
+        val s = makeModel()
+        s.model.apply(
+            listOf(
+                NodeEvent.OfferReceived("cc", Fixtures.peer(trusted = true, alias = "Studio Mac"), 1u, 10u),
+                NodeEvent.TransferAccepted(null, "cc"),
+                NodeEvent.TransferFinished(null, Direction.INCOMING, Fixtures.result(TransferStatus.COMPLETED, "cc")),
+                NodeEvent.TransferFinished(null, Direction.INCOMING, Fixtures.result(TransferStatus.FAILED, "dd")),
+            ),
+        )
+        assertNull(s.model.state.value.toast)
+        // A receive leaves a send's toast alone.
+        val sent = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u)))
+        s.model.apply(listOf(NodeEvent.TransferFinished(null, Direction.INCOMING, Fixtures.result(TransferStatus.COMPLETED, "ee"))))
+        assertEquals(sent, s.model.state.value.toast)
+    }
+
+    @Test
+    fun aNewerToastReplacesTheOlderOne() = runTest {
+        val s = makeModel()
+        val first = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u)))
+        val second = requireNotNull(s.sendAndFinish(result(TransferStatus.REJECTED), name = "Studio Mac"))
+        assertNotEquals(first.id, second.id)
+        assertEquals("Declined by “Studio Mac”", s.model.state.value.toast?.title)
+        // The first toast's timer ending does not dismiss the second.
+        s.model.dismissToast(first.id)
+        assertEquals(second, s.model.state.value.toast)
+        s.model.dismissToast()
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun toastGoesAfterSixSeconds() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u)))
+        advanceTimeBy(5_999)
+        assertEquals(toast, s.model.state.value.toast)
+        advanceTimeBy(2)
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun aNewerToastGetsItsOwnSixSeconds() = runTest {
+        val s = makeModel()
+        s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u))
+        advanceTimeBy(4_000)
+        val second = requireNotNull(s.sendAndFinish(result(TransferStatus.REJECTED)))
+        advanceTimeBy(4_000)
+        assertEquals(second, s.model.state.value.toast)
+        advanceTimeBy(2_001)
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun toastStaysWhileTalkBackIsOn() = runTest {
+        val s = makeModel()
+        s.model.setToastsStay(true)
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.FAILED, error = ErrorCode.TIMEOUT)))
+        advanceTimeBy(60_000)
+        assertEquals(toast, s.model.state.value.toast)
+        // TalkBack goes off: the toast gets its 6 seconds from then.
+        s.model.setToastsStay(false)
+        advanceTimeBy(5_999)
+        assertEquals(toast, s.model.state.value.toast)
+        advanceTimeBy(2)
+        assertNull(s.model.state.value.toast)
+    }
+
+    @Test
+    fun turningTalkBackOnKeepsTheToastShowing() = runTest {
+        val s = makeModel()
+        val toast = requireNotNull(s.sendAndFinish(result(TransferStatus.COMPLETED, stored = 1u)))
+        advanceTimeBy(3_000)
+        s.model.setToastsStay(true)
+        advanceTimeBy(60_000)
+        assertEquals(toast, s.model.state.value.toast)
+        s.model.dismissToast()
+        assertNull(s.model.state.value.toast)
+    }
+
+    // Transfers filters (apps spec 2, section C): in the model, in memory only
+
+    @Test
+    fun transferFiltersAreKeptInMemoryAndCleared() = runTest {
+        val settings = MemorySettingsStore(sdkInt = 36)
+        val s = makeModel(settings = settings)
+        assertFalse(s.model.state.value.transferFilter.isActive)
+        val filter = TransferFilter(direction = TransferFilter.DirectionFilter.SENT, query = "lease")
+        s.model.setTransferFilter(filter)
+        assertEquals(filter, s.model.state.value.transferFilter)
+        s.model.clearTransferFilter()
+        assertEquals(TransferFilter(), s.model.state.value.transferFilter)
+    }
+
+    // The UI state scenarios of apps spec 2, checked on the host
+
+    @Test
+    fun toastScenariosEndTheSendWithTheirToast() = runTest {
+        val expected = mapOf(
+            Scenario.TOAST_SUCCESS to Triple(Toast.Style.SUCCESS, "Sent to “Studio Mac”", "2 files sent and checked."),
+            Scenario.TOAST_FAILURE to Triple(
+                Toast.Style.FAILURE,
+                "Not sent to “Studio Mac”",
+                "The connection dropped. Check that both devices are on the same network.",
+            ),
+        )
+        for ((scenario, toast) in expected) {
+            val s = makeModel()
+            scenario.configure(s.core, MemorySettingsStore(sdkInt = 36))
+            // As the UI state tests do: the toast stays, as with TalkBack on.
+            s.model.setToastsStay(true)
+            s.model.start()
+            scenario.send(s.model)
+            advanceUntilIdle()
+            val shown = requireNotNull(s.model.state.value.toast)
+            assertEquals(toast, Triple(shown.style, shown.title, shown.message))
+            assertTrue(s.model.state.value.active.isEmpty())
+        }
+    }
+
+    @Test
+    fun transfersHistoryScenarioSpansDaysDirectionsAndOutcomes() {
+        val zone = java.time.ZoneId.of("Europe/London")
+        val now = java.time.LocalDateTime.of(2025, 10, 30, 0, 5).atZone(zone).toInstant().toEpochMilli()
+        val history = Scenario.TRANSFERS_HISTORY.history(now, zone)
+        val calendar = TransferCalendar(zone, java.util.Locale.UK)
+        val sections = TransferFilter().sections(history, now, calendar)
+        assertTrue(sections.size >= 4)
+        assertEquals(listOf("Today", "Yesterday"), sections.take(2).map { it.title })
+        assertEquals(setOf(true, false), history.map { it.outgoing }.toSet())
+        assertTrue(history.map { it.outcome }.toSet().size >= 3)
+        assertTrue(Scenario.NEARBY_EMPTY.history(now).isEmpty())
     }
 }

@@ -22,6 +22,10 @@
 //   model never answers a code or adds trust by itself. Showing the pairing
 //   screen makes this device ready to pair; an attempt that reached a code
 //   never makes it ready again without a tap.
+// - Pair and send (ADR-0015): sends to a device that is not paired ask it to
+//   pair; a pair request is answered only by a tap (Decline, Accept once, or
+//   Pair & accept, the last two armed). `DevicePaired` refreshes the paired
+//   list; a banner says so only outside the pairing screen's own flow.
 
 package io.github.dropumi.appstate
 
@@ -40,6 +44,7 @@ import io.github.dropumi.ffi.CodePurpose
 import io.github.dropumi.ffi.Direction
 import io.github.dropumi.ffi.DropumiException
 import io.github.dropumi.ffi.ErrorCode
+import io.github.dropumi.ffi.TransferStatus
 import io.github.dropumi.ffi.FileStatus
 import io.github.dropumi.ffi.IdentityInfo
 import io.github.dropumi.ffi.NearbyPeer
@@ -161,6 +166,8 @@ data class AppState(
     val receiverStopping: Boolean = false,
     val visibility: ReceiveVisibility,
     val autoAcceptPaired: Boolean,
+    /** Whether devices that are not paired may ask to pair and send (ADR-0015). */
+    val pairRequests: Boolean,
     val prompts: List<Prompt> = emptyList(),
     /** Prompts whose answer is on its way to the core. */
     val answering: Set<ULong> = emptySet(),
@@ -175,6 +182,12 @@ data class AppState(
     val draft: List<OutgoingFile> = emptyList(),
     val isInBackground: Boolean = false,
     val banner: Banner? = null,
+    /** The last send's result, until dismissed or replaced by a newer one. */
+    val toast: Toast? = null,
+    /** The Transfers tab's filters (in memory only). */
+    val transferFilter: TransferFilter = TransferFilter(),
+    /** The name the OS gives this device, trimmed; null if it gives none. */
+    val osDeviceName: String? = null,
     val route: Route? = null,
     val appearance: Appearance,
     val onboarded: Boolean,
@@ -207,10 +220,18 @@ data class AppState(
         get() = transferService == TransferServiceState.REFUSED && active.isNotEmpty()
 
     /**
-     * The name onboarding suggests: only the core's own `Dropumi-XXXX`, never
-     * a system, model, Bluetooth or account name (ADR-0013 D3).
+     * The name onboarding starts with: the name the OS gives this device,
+     * else the identity's current name. The user confirms it; it is saved
+     * only when they continue.
      */
-    val suggestedDeviceName: String? get() = identity?.name
+    val suggestedDeviceName: String? get() = osDeviceName ?: identity?.name
+
+    /**
+     * The name Settings › This device offers with one tap: the OS's name,
+     * while this device still has the core's default `Dropumi-XXXX`.
+     */
+    val deviceNameOffer: String?
+        get() = osDeviceName?.takeIf { DeviceName.isDefault(identity?.name) && it != identity?.name }
 }
 
 /** The prompt id. */
@@ -235,6 +256,8 @@ val Prompt.promptId: ULong
  * @param receiveDir the app-private folder the core saves received files in.
  * @param exporter saves received files to shared storage, on request only.
  * @param services starts the transfer service; without it every start is refused.
+ * @param deviceNameSuggestion the name the OS gives this device (read once,
+ *   here); trimmed, and a blank one counts as none.
  */
 class AppModel(
     private val core: CoreClient,
@@ -250,15 +273,18 @@ class AppModel(
     private val receiveDir: File? = null,
     private val exporter: ReceivedExporter? = null,
     private val services: ServiceStarter = ServiceStarter.NONE,
+    deviceNameSuggestion: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(
         AppState(
             visibility = settings.visibility,
             autoAcceptPaired = settings.autoAcceptPaired,
+            pairRequests = settings.pairRequests,
             appearance = settings.appearance,
             onboarded = settings.onboarded,
             history = historyStore.load(),
             advertising = advertising.state.value,
+            osDeviceName = DeviceName.suggestion(deviceNameSuggestion()),
         ),
     )
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -273,6 +299,24 @@ class AppModel(
     private val held = HashMap<String, Held>()
 
     private class Held(val files: List<OutgoingFile>, val stagedFolders: List<String>)
+
+    /** A refused send to a paired device, kept while its "Pair again" toast shows. */
+    private class PairAgainOffer(
+        val held: Held,
+        val target: SendTarget,
+        val name: String,
+        val fingerprint: String,
+    )
+    private var pairAgainOffer: PairAgainOffer? = null
+
+    /** Where a running send goes, and the paired device whose full key it pins, if any ([pinnedDevice]). */
+    private class SentTo(val target: SendTarget, val pinned: String?)
+
+    /** Where each running send goes (for "Pair again"). */
+    private val sendTargets = HashMap<String, SentTo>()
+
+    /** Sends started by "Pair again": a second refusal is final. */
+    private val pairAgainSends = HashSet<String>()
 
     /** Calls that start an operation (send, pair, pairing window) and have not returned yet. */
     private var startsUnderWay = 0
@@ -373,6 +417,15 @@ class AppModel(
     private val early = LinkedHashMap<ULong, MutableList<NodeEvent>>()
     private var lastUnpairedNoticeMs: Long? = null
     private val historyWrites = Mutex()
+
+    /** Sends whose `DevicePaired` came before they finished. */
+    private val pairedSends = HashSet<ULong>()
+
+    /** Dismisses the toast showing after [TOAST_MS], unless toasts stay. */
+    private var toastTimer: Job? = null
+
+    /** TalkBack is on: a toast stays until it is dismissed. */
+    private var toastsStay = false
 
     /** The user dismissed the notification card; it does not come back until the next launch. */
     private var notificationHintDismissed = false
@@ -484,6 +537,12 @@ class AppModel(
         }
     }
 
+    /** Settings › This device's one tap: renames this device to [AppState.deviceNameOffer]. */
+    suspend fun useOfferedDeviceName() {
+        val name = _state.value.deviceNameOffer ?: return
+        renameDevice(name)
+    }
+
     private suspend fun renameNow(trimmed: String) {
         if (!pairingLeavesIdentityAlone("The name was not changed")) return
         val wasReceiving = _state.value.receiver != null
@@ -554,6 +613,18 @@ class AppModel(
     suspend fun refreshTrusted() {
         val trusted = quietly { core.trustedDevices() } ?: emptyList()
         update { copy(trusted = trusted) }
+        refreshNearbyLabels()
+    }
+
+    /**
+     * The core works out "paired" labels (`hintAlias`) from the trust list
+     * each time it is asked; after a trust change the rows already listed
+     * take the new labels (no row is added or removed here).
+     */
+    private suspend fun refreshNearbyLabels() {
+        if (_state.value.nearby.isEmpty()) return
+        val fresh = quietly { core.nearbyPeers() }?.associateBy { it.instance } ?: return
+        update { copy(nearby = sortedNearby(nearby.map { fresh[it.instance] ?: it })) }
     }
 
     /** Adds a paired device by its full fingerprint. Returns whether it is now paired. */
@@ -618,6 +689,17 @@ class AppModel(
         applyVisibility()
     }
 
+    /**
+     * Whether devices that are not paired may ask to pair and send. Applied
+     * to a running receiver at once (only that setting changes), and after a
+     * pairing window like [setVisibility].
+     */
+    suspend fun setPairRequests(value: Boolean) {
+        settings.pairRequests = value
+        update { copy(pairRequests = value) }
+        chainReceiver { matchReceiver() }.join()
+    }
+
     /** A pairing window is opening or open, or the receiver it paused is being resumed. */
     private val pairingHold: Boolean
         get() = windowStarts > 0 || windowOperation != null || resumeExpected
@@ -660,8 +742,23 @@ class AppModel(
             return
         }
         val info = s.receiver
-        if (info != null && info.matches(s)) return
+        if (info != null && info.matches(s)) {
+            if (info.pairRequests != s.pairRequests) matchPairRequests(s.pairRequests)
+            return
+        }
         applyVisibilityNow()
+    }
+
+    /** Brings the running receiver's pair-request setting in line with [on]. */
+    private suspend fun matchPairRequests(on: Boolean) {
+        try {
+            val info = work { core.setPairRequests(on) }
+            update { copy(receiver = info) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            show(e, "The setting was not applied")
+        }
     }
 
     /** Whether a running receiver already has the chosen policy kind and accept mode. */
@@ -707,13 +804,14 @@ class AppModel(
         }
         try {
             if (s.receiver != null) {
-                val info = work { core.setReceivePolicy(policy, accept) }
+                var info = work { core.setReceivePolicy(policy, accept) }
+                if (info.pairRequests != s.pairRequests) info = work { core.setPairRequests(s.pairRequests) }
                 update { copy(receiver = info) }
             } else if (!s.receiverStopping) {
                 // Advertised only where the R21 gate is open (ADR-0013 D5);
                 // elsewhere the core never calls advertise, and peers reach
                 // this device only by typing its address (pairing stores no address).
-                val options = ReceiveOptions(policy, accept, null, advertising.gateOpen)
+                val options = ReceiveOptions(policy, accept, null, advertising.gateOpen, s.pairRequests)
                 val info = work { core.startReceiving(options) }
                 update { copy(receiver = info) }
             }
@@ -845,10 +943,13 @@ class AppModel(
     // Sending
 
     /**
-     * Sends the draft. [allowUnverified] lets a receiver that is not paired
-     * take the files after both users compare a code.
+     * Sends the draft. [pair] (pair and send, ADR-0015) asks a receiver that
+     * is not paired to pair: both users compare a code, both devices then
+     * trust each other, and the files follow. [allowUnverified] sends to a
+     * receiver that is not paired without pairing, after both users compare
+     * a code (tests only: CLI receivers in Everyone mode).
      */
-    suspend fun sendDraft(target: SendTarget, targetName: String, allowUnverified: Boolean) {
+    suspend fun sendDraft(target: SendTarget, targetName: String, pair: Boolean, allowUnverified: Boolean = false) {
         val files = _state.value.draft
         if (files.isEmpty()) return
         val staged = mutableListOf<String>()
@@ -860,7 +961,7 @@ class AppModel(
                     is OutgoingFile.Source.Document -> prepare(source.uri, staged)
                 }
             }
-            startOperation({ core.send(target, items, allowUnverified) }) { op ->
+            startOperation({ core.send(target, items, allowUnverified, pair) }) { op ->
                 val record = TransferRecord(
                     id = "out-${op.id}",
                     direction = Direction.OUTGOING,
@@ -872,6 +973,7 @@ class AppModel(
                     startedAtMs = clock(),
                 )
                 held[record.id] = Held(files, staged.toList())
+                sendTargets[record.id] = SentTo(target, pinnedDevice(target))
                 recordId = record.id
                 update { copy(active = listOf(record) + active, draft = emptyList()) }
             }
@@ -893,6 +995,14 @@ class AppModel(
             startTransferService(grants)
         }
     }
+
+    /**
+     * Sends the draft to a nearby device. One whose name hints at a paired
+     * device is sent to as that device (the core pins its key); any other is
+     * asked to pair and receive (ADR-0015).
+     */
+    suspend fun sendDraft(peer: NearbyPeer) =
+        sendDraft(SendTarget.Nearby(peer.instance), peer.name, pair = peer.hintAlias == null)
 
     /** The item for a document: a stream, or a staged copy whose folder is noted in [staged]. */
     private suspend fun prepare(uri: String, staged: MutableList<String>): SendItem {
@@ -948,7 +1058,20 @@ class AppModel(
      * is ignored (the UI never sends one; this keeps it so). The prompt stays
      * until the core closes it, and takes no second answer meanwhile.
      */
-    suspend fun answer(prompt: Prompt, yes: Boolean) {
+    suspend fun answer(prompt: Prompt, yes: Boolean) = answer(prompt, yes, pairAndAccept = false)
+
+    /**
+     * Answers a pair request (an offer with `pairRequest`) with Pair &
+     * accept: both screens show the same code, so this device pairs with the
+     * sender and accepts. Like an Accept, it counts only once the prompt is
+     * armed; any other prompt is ignored.
+     */
+    suspend fun pairAndAccept(prompt: Prompt) {
+        if (prompt !is Prompt.Offer || !prompt.pairRequest) return
+        answer(prompt, yes = true, pairAndAccept = true)
+    }
+
+    private suspend fun answer(prompt: Prompt, yes: Boolean, pairAndAccept: Boolean) {
         val id = prompt.promptId
         val s = _state.value
         if (id in s.answering || id in s.answered) return
@@ -966,7 +1089,7 @@ class AppModel(
         if (pairingOperation != null) codeAnswers[pairingOperation] = yes
         try {
             when (prompt) {
-                is Prompt.Offer -> work { core.answerOffer(id, yes) }
+                is Prompt.Offer -> if (pairAndAccept) work { core.pairAndAccept(id) } else work { core.answerOffer(id, yes) }
                 is Prompt.Code -> work { core.answerCode(id, yes) }
             }
             // Waiting for PromptClosed; a prompt closed meanwhile is not marked.
@@ -1493,6 +1616,36 @@ class AppModel(
         }
     }
 
+    /**
+     * A device became paired (by any path). The paired list is refreshed.
+     * The pairing screen's own request and window show their result there;
+     * a send's pairing is said by its toast ("Paired and sent to …"); a
+     * pairing made by a pair request this device received gets a banner.
+     */
+    private fun devicePaired(operation: ULong?, peer: PeerInfo) {
+        scope.launch { refreshTrusted() }
+        // The record took the peer before pairing (not trusted, no alias);
+        // its history entry must name the paired device.
+        if (operation != null) {
+            updateRecord({ it.operation == operation }) { copy(peer = peer) }
+        } else {
+            updateRecord({
+                it.direction == Direction.INCOMING && it.phase !is TransferPhase.Finished &&
+                    it.peer?.fingerprint == peer.fingerprint
+            }) { copy(peer = peer) }
+        }
+        if (operation != null) {
+            if (_state.value.active.any { it.operation == operation && it.direction == Direction.OUTGOING }) {
+                pairedSends += operation
+            }
+            return
+        }
+        val name = peer.alias ?: peer.claimedName
+        update {
+            copy(banner = Banner(Banner.Style.INFO, "Paired with “$name”", "You can now send files to each other without a code."))
+        }
+    }
+
     private fun pairingFinished(operation: ULong, result: PairingResult) {
         operations.remove(operation)
         val before = _state.value.pairing
@@ -1600,6 +1753,44 @@ class AppModel(
     }
 
     fun dismissBanner() = update { copy(banner = null) }
+
+    /** Dismisses the toast; with [id], only if that toast is still the one showing. */
+    fun dismissToast(id: Long? = null) {
+        val current = _state.value.toast ?: return
+        if (id != null && current.id != id) return
+        if (current.action == Toast.Action.PAIR_AGAIN) releasePairAgainOffer()
+        toastTimer?.cancel()
+        toastTimer = null
+        update { if (toast?.id == current.id) copy(toast = null) else this }
+    }
+
+    /**
+     * Whether toasts stay until dismissed: the UI says so while TalkBack
+     * (touch exploration) is on. Otherwise a toast goes after 6 seconds,
+     * counted again from when TalkBack goes off.
+     */
+    fun setToastsStay(stay: Boolean) {
+        if (toastsStay == stay) return
+        toastsStay = stay
+        scheduleToastDismissal()
+    }
+
+    private fun scheduleToastDismissal() {
+        toastTimer?.cancel()
+        toastTimer = null
+        val toast = _state.value.toast ?: return
+        if (toastsStay || toast.staysUntilDismissed) return
+        toastTimer = scope.launch {
+            delay(TOAST_MS)
+            dismissToast(toast.id)
+        }
+    }
+
+    /** Sets the Transfers tab's filters. */
+    fun setTransferFilter(filter: TransferFilter) = update { copy(transferFilter = filter) }
+
+    /** "Clear filters": every filter back to its default. */
+    fun clearTransferFilter() = setTransferFilter(TransferFilter())
 
     /** Shows a notice from the screens (for example: no app can open a file). Text is the app's own, never a peer's. */
     fun notice(title: String, message: String) =
@@ -1805,6 +1996,7 @@ class AppModel(
             is NodeEvent.TransferFinished -> transferFinished(event)
             is NodeEvent.PairingWindowOpened -> windowListening(event.operation, event.port)
             is NodeEvent.PairingFinished -> pairingFinished(event.operation, event.result)
+            is NodeEvent.DevicePaired -> devicePaired(event.operation, event.peer)
             is NodeEvent.SessionClosed -> if (event.code == NOT_AUTHORIZED) noticeRefused(event.peer)
             is NodeEvent.Warning -> showWarning(event.message)
             is NodeEvent.EventsDropped -> Unit
@@ -1957,13 +2149,50 @@ class AppModel(
         .firstNotNullOfOrNull { p -> (p as? Prompt.Offer)?.takeIf { it.transferId == transferId } }
         ?.files?.map { it.name }
 
+    /**
+     * The paired device a send to [target] pins, by the core's rule (`resolve_target`):
+     * a nearby row whose hint names exactly one paired device, or an address pinned to
+     * a paired device's full fingerprint. The handshake checks that key before msg3,
+     * and a plain send stops before msg3 at a key that is not paired, so a refusal of
+     * a pinned send can only come from this device.
+     */
+    private fun pinnedDevice(target: SendTarget): String? {
+        val state = _state.value
+        return when (target) {
+            is SendTarget.Nearby -> {
+                val hint = state.nearby.firstOrNull { it.instance == target.instance }?.fingerprintHint
+                if (hint.isNullOrEmpty()) return null
+                state.trusted.filter { it.fingerprint.startsWith(hint) }.singleOrNull()?.fingerprint
+            }
+            is SendTarget.Address -> {
+                val expect = target.expectFingerprint ?: return null
+                state.trusted.firstOrNull { it.fingerprint == expect }?.fingerprint
+            }
+        }
+    }
+
     private fun finish(record: TransferRecord, result: TransferResult) {
         val now = clock()
         val done = record.copy(phase = TransferPhase.Finished(result), finishedAtMs = now)
         record.operation?.let { operations.remove(it) }
-        held.remove(record.id)?.let {
-            release(it.files)
-            deleteFolders(it.stagedFolders)
+        val kept = held.remove(record.id)
+        val sentTo = sendTargets.remove(record.id)
+        val retried = pairAgainSends.remove(record.id)
+        // A paired device refused this send: it no longer trusts this one. The send
+        // pinned its key (checked before msg3), so the refusal is its own. The core
+        // reports no peer here: the refusal replaces the responder's Hello.
+        // Keep the files for "Pair again"; nothing changes until the user taps it.
+        val pinned = sentTo?.pinned
+        val offerPairAgain = record.direction == Direction.OUTGOING && result.status == TransferStatus.FAILED &&
+            result.error == ErrorCode.NOT_AUTHORIZED && !retried && kept != null && pinned != null
+        if (offerPairAgain && sentTo != null && kept != null && pinned != null) {
+            releasePairAgainOffer()
+            pairAgainOffer = PairAgainOffer(kept, sentTo.target, record.targetName, pinned)
+        } else {
+            kept?.let {
+                release(it.files)
+                deleteFolders(it.stagedFolders)
+            }
         }
         val label = done.peerLabel
         val stored = done.fileResults.filter { it.savedAs != null }
@@ -1981,16 +2210,26 @@ class AppModel(
             savedAs = savedAs,
             savedSizes = if (stored.all { it.size != null }) stored.mapNotNull { it.size } else emptyList(),
         )
+        val paired = record.operation?.let { pairedSends.remove(it) } == true
+        val toast = when {
+            offerPairAgain -> Toast.pairAgain(record.targetName)
+            record.direction == Direction.OUTGOING -> Toast.forSend(result, record.targetName, paired)
+            else -> null
+        }
+        if (toast != null && !offerPairAgain) releasePairAgainOffer()
         update {
             val remaining = active.filterNot { it.id == record.id }
             copy(
                 active = remaining,
                 history = (listOf(entry) + history).take(historyStore.limit),
+                // A newer send's toast replaces the older one; a receive leaves it.
+                toast = toast ?: this.toast,
                 // The last transfer ended: the service stops itself.
                 transferService = if (remaining.isEmpty()) TransferServiceState.OFF else transferService,
             )
         }
         saveHistory()
+        if (toast != null) scheduleToastDismissal()
     }
 
     // Transfers after the user leaves (ADR-0013 D7)
@@ -2213,6 +2452,37 @@ class AppModel(
         copy(banner = Banner(Banner.Style.WARNING, title, ErrorCatalog.message(error), action))
     }
 
+    private fun releasePairAgainOffer() {
+        pairAgainOffer?.held?.let {
+            release(it.files)
+            deleteFolders(it.stagedFolders)
+        }
+        pairAgainOffer = null
+    }
+
+    /**
+     * "Pair again": the other device removed the pairing. Forget it here too,
+     * then send the same files as a pair request (ADR-0015): both people
+     * compare a code, and trust comes back only if both confirm. Runs only on
+     * the user's tap.
+     */
+    suspend fun pairAgain() {
+        val offer = pairAgainOffer ?: return
+        pairAgainOffer = null
+        toastTimer?.cancel()
+        update { copy(toast = null) }
+        deleteFolders(offer.held.stagedFolders)
+        quietly { core.untrust(offer.fingerprint) }
+        refreshTrusted()
+        val kept = _state.value.draft
+        update { copy(draft = offer.held.files) }
+        val before = _state.value.active.map { it.id }.toSet()
+        sendDraft(offer.target, offer.name, pair = true)
+        _state.value.active.firstOrNull { it.id !in before && it.direction == Direction.OUTGOING }
+            ?.let { pairAgainSends += it.id }
+        update { copy(draft = kept + draft) }
+    }
+
     /** Deletes the app's own staged copies of [files], off the main thread. */
     private fun release(files: List<OutgoingFile>) =
         deleteFolders(files.mapNotNull { (it.source as? OutgoingFile.Source.Path)?.stagedDir })
@@ -2244,6 +2514,9 @@ class AppModel(
 
     private companion object {
         const val STOP_WAIT_MS = 5_000L
+
+        /** How long a send's toast shows while TalkBack is off. */
+        const val TOAST_MS = 6_000L
 
         /** How long the model waits for the core to resume the receiver a pairing window paused. */
         const val RESUME_WAIT_MS = 30_000L
@@ -2285,6 +2558,7 @@ class AppModel(
                 is NodeEvent.TransferFinished -> operation
                 is NodeEvent.PairingWindowOpened -> operation
                 is NodeEvent.PairingFinished -> operation
+                is NodeEvent.DevicePaired -> operation
                 else -> null
             }
 

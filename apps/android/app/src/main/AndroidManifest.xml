@@ -5,6 +5,11 @@
 
     <!-- The core's listener and connections (LAN only, ADR-0013 D1). -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- The Connectivity module's version opens the NSD advertising gate (R21, HostLabelGate.kt). -->
+    <queries>
+        <package android:name="com.google.android.tethering" />
+    </queries>
     <!-- This device's Wi-Fi and Ethernet addresses (LocalAddresses, ADR-0013 D5). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- API 31+: other apps' overlay windows are hidden while a prompt or a

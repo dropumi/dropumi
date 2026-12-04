@@ -71,10 +71,12 @@
     java.lang.Object finishOnboarding(io.github.dropumi.appstate.ReceiveVisibility, kotlin.coroutines.Continuation);
     java.lang.Object openPairingWindow(kotlin.coroutines.Continuation);
     java.lang.Object pair(io.github.dropumi.ffi.SendTarget, java.lang.String, kotlin.coroutines.Continuation);
+    java.lang.Object pairAndAccept(io.github.dropumi.ffi.Prompt, kotlin.coroutines.Continuation);
     void promptElapsed-E0BElUM(long, int, long);
     java.lang.Object refreshTrusted(kotlin.coroutines.Continuation);
-    java.lang.Object sendDraft(io.github.dropumi.ffi.SendTarget, java.lang.String, boolean, kotlin.coroutines.Continuation);
+    java.lang.Object sendDraft(io.github.dropumi.ffi.SendTarget, java.lang.String, boolean, boolean, kotlin.coroutines.Continuation);
     java.lang.Object setAutoAcceptPaired(boolean, kotlin.coroutines.Continuation);
+    java.lang.Object setPairRequests(boolean, kotlin.coroutines.Continuation);
     java.lang.Object setVisibility(io.github.dropumi.appstate.ReceiveVisibility, kotlin.coroutines.Continuation);
 }
 -keep,allowobfuscation class io.github.dropumi.appstate.AppModelKt {
@@ -92,6 +94,7 @@
     io.github.dropumi.ffi.IdentityInfo getIdentity();
     java.util.List getNearby();
     boolean getOnboarded();
+    boolean getPairRequests();
     io.github.dropumi.appstate.PairingSession getPairing();
     java.util.List getPrompts();
     io.github.dropumi.ffi.ReceiverInfo getReceiver();

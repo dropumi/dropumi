@@ -58,7 +58,9 @@ pub struct EstablishedSession<S> {
 /// Initiator options.
 #[derive(Debug, Clone, Copy)]
 pub struct InitiateParams<'a> {
-    /// Why we connect.
+    /// Why we connect. [`Intent::PairTransfer`] means "pair and send if the
+    /// responder is not trusted": a trusted responder gets a plain
+    /// [`Intent::Transfer`] ([`EstablishedSession::intent`] tells which).
     pub intent: Intent,
     /// Identity the responder's key must satisfy.
     pub expectation: &'a PeerExpectation,
@@ -262,6 +264,10 @@ where
     if params.intent == Intent::Transfer && !trust_level.is_trusted() && !params.allow_unverified {
         return Err(TransferError::UnverifiedPeer);
     }
+    let intent = match params.intent {
+        Intent::PairTransfer if trust_level.is_trusted() => Intent::Transfer,
+        other => other,
+    };
     let remote_static = verify.remote_static();
     let (done, msg3) = verify.proceed()?;
     write_all(&mut stream, &frame_handshake(&msg3)?).await?;
@@ -274,18 +280,22 @@ where
     let mut reader = RecordReader::new(r, outcome.opener, params.timeouts.idle);
     let mut writer = RecordWriter::new(w, outcome.sealer, params.timeouts.write_stall);
     writer
-        .send(&Message::Hello(local_hello(
-            local,
-            Some(params.intent),
-            None,
-        )))
+        .send(&Message::Hello(local_hello(local, Some(intent), None)))
         .await?;
     let hello = hello_from(
         reader
             .recv_within(params.timeouts.handshake, Phase::Handshake)
             .await,
         Role::Responder,
-    )?;
+    )
+    .map_err(|e| match e {
+        // A responder without pair and send (v1 §12.9) finds intent 3
+        // malformed and closes without a reply.
+        TransferError::ConnectionLost if intent == Intent::PairTransfer => {
+            TransferError::PairRequestUnsupported
+        }
+        other => other,
+    })?;
     let reveal = hello
         .sas_reveal
         .ok_or(TransferError::ProtocolViolation("missing SAS reveal"))?;
@@ -312,7 +322,7 @@ where
     Ok(EstablishedSession {
         peer,
         view,
-        intent: params.intent,
+        intent,
         sas,
         handshake_us: elapsed_us(started),
         reader,

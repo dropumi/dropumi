@@ -36,6 +36,7 @@ fn receive(n: &TestNode) -> u16 {
             accept: AcceptMode::AutoTrusted,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port
@@ -96,6 +97,7 @@ fn measure_cancel_latency() {
                 vec![SendItem::Stream { file }],
                 SendOptions {
                     allow_unverified: false,
+                    pair: false,
                 },
             )
             .unwrap();
@@ -151,6 +153,7 @@ fn measure_event_delivery() {
             files,
             SendOptions {
                 allow_unverified: false,
+                pair: false,
             },
         )
         .unwrap();

@@ -7,7 +7,8 @@
 //! without overwriting anything; `CompleteAck` follows the directory sync.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,8 @@ use dropumi_domain::error::{Phase, TransferError};
 use dropumi_domain::filename::SafeFileName;
 use dropumi_domain::peer::{Intent, TrustLevel};
 use dropumi_domain::policy::{
-    Authorization, Consent, PolicyMode, TransferPolicy, authorize, consent,
+    Authorization, Consent, PolicyMode, SessionAccess, TransferPolicy, authorize, consent,
+    may_accept_once, pair_request_consent,
 };
 use dropumi_domain::transfer::{
     CancelReason, Direction, FileOutcome, Party, RejectReason, TransferEvent, TransferId,
@@ -31,7 +33,8 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::UseCaseError;
-use super::admission::{Admission, PreAuthPermit};
+use super::admission::{Admission, PairRequestPermit, PreAuthPermit};
+use super::pair::store_pairing;
 use super::send::{PROGRESS_INTERVAL, remote_error};
 use crate::channel::{
     EstablishedSession, RecordReader, RecordWriter, RecvError, RespondParams, ResponderDecision,
@@ -199,6 +202,7 @@ struct SessionResult {
 pub struct ReceiverControl {
     policy: Arc<watch::Sender<Option<TransferPolicy>>>,
     stop_accepting: CancellationToken,
+    pair_requests: Arc<AtomicBool>,
 }
 
 impl ReceiverControl {
@@ -207,6 +211,7 @@ impl ReceiverControl {
         let control = Self {
             policy: Arc::new(tx),
             stop_accepting: CancellationToken::new(),
+            pair_requests: Arc::new(AtomicBool::new(false)),
         };
         (control, rx)
     }
@@ -216,6 +221,12 @@ impl ReceiverControl {
     /// mode they started with. The receiver reports `PolicyChanged`.
     pub fn set_policy(&self, policy: TransferPolicy) {
         self.policy.send_replace(Some(policy));
+    }
+
+    /// Whether sessions that connect from now on may ask to pair and send
+    /// (ADR-0015). Running sessions are unaffected.
+    pub fn set_pair_requests(&self, on: bool) {
+        self.pair_requests.store(on, Ordering::Relaxed);
     }
 
     /// Stops accepting connections: the listener is closed at once, the
@@ -296,6 +307,7 @@ where
             mut policy_updates,
         } = self;
         let admission = Admission::new(deps.limits);
+        control.set_pair_requests(cfg.pair_requests);
         let sessions_cancel = cancel.child_token();
         let mut sessions: JoinSet<SessionResult> = JoinSet::new();
         deps.events
@@ -390,8 +402,14 @@ where
                         this: None,
                     };
                     let canceller = canceller.clone();
+                    let access = SessionAccess {
+                        pairing_window_open: false,
+                        pair_requests: control.pair_requests.load(Ordering::Relaxed),
+                    };
+                    let ip = addr.ip();
                     sessions.spawn(async move {
-                        serve(stream, deps, policy, permit, admission, token, canceller).await
+                        let admitted = Admitted { permit, admission, ip, access };
+                        serve(stream, deps, policy, admitted, token, canceller).await
                     });
                 }
             }
@@ -442,12 +460,19 @@ fn everyone_expiry(policy: &TransferPolicy, now: u64) -> Option<Duration> {
     }
 }
 
+/// A connection that passed pre-auth admission.
+struct Admitted {
+    permit: PreAuthPermit,
+    admission: Admission,
+    ip: IpAddr,
+    access: SessionAccess,
+}
+
 async fn serve<St, S, T, I, K>(
     stream: St,
     deps: Arc<ReceiveDeps<S, T, I, K>>,
     policy: TransferPolicy,
-    permit: PreAuthPermit,
-    admission: Admission,
+    admitted: Admitted,
     cancel: SessionCancel,
     canceller: TransferCanceller,
 ) -> SessionResult
@@ -462,7 +487,14 @@ where
         reached_offer: false,
         outcome: None,
     };
+    let Admitted {
+        permit,
+        admission,
+        ip,
+        access,
+    } = admitted;
     let mut session_permit = None;
+    let mut pair_permit = None;
     let busy = admission.sessions_full();
     let now = deps.clock.now();
     let established = respond(
@@ -485,16 +517,22 @@ where
                     return ResponderDecision::Deny;
                 }
             };
-            match authorize(&policy, now, level, intent, false) {
+            match authorize(&policy, now, level, intent, access) {
                 Authorization::Deny(_) => ResponderDecision::Deny,
                 Authorization::Allow { verified } => {
-                    match admission.try_session(info.fingerprint) {
-                        Some(p) => {
-                            session_permit = Some(p);
-                            ResponderDecision::Allow { verified }
+                    let Some(session) = admission.try_session(info.fingerprint) else {
+                        return ResponderDecision::Busy;
+                    };
+                    // One pair request at a time, and none from an address
+                    // cooling down after a request without trust (v1 §12.9).
+                    if intent == Intent::PairTransfer {
+                        match admission.try_pair_request(ip) {
+                            Some(p) => pair_permit = Some(p),
+                            None => return ResponderDecision::Busy,
                         }
-                        None => ResponderDecision::Busy,
                     }
+                    session_permit = Some(session);
+                    ResponderDecision::Allow { verified }
                 }
             }
         },
@@ -520,7 +558,7 @@ where
             handshake_us: session.handshake_us,
         })
         .await;
-    receive_session(session, &deps, policy, cancel, &canceller).await
+    receive_session(session, &deps, policy, cancel, &canceller, pair_permit).await
 }
 
 /// One running transfer (receiver side).
@@ -623,6 +661,7 @@ async fn receive_session<St, S, T, I, K>(
     policy: TransferPolicy,
     mut cancel: SessionCancel,
     canceller: &TransferCanceller,
+    mut pair_permit: Option<PairRequestPermit>,
 ) -> SessionResult
 where
     St: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -637,9 +676,15 @@ where
         sas,
         reader,
         writer,
+        intent,
         ..
     } = session;
     let verified = peer.trust.is_trusted();
+    // Pair and send (v1 §12.9): the sender confirmed the code before its
+    // offer, and this side answers with a PairResult before its decision.
+    let pairing = intent == Intent::PairTransfer;
+    // The code is shown with the offer whenever the user must compare it.
+    let show_sas = !verified || pairing;
     // The session code is always shown, before the offer, so a sender that
     // must confirm it (unverified receiver) has something to compare with.
     deps.events
@@ -651,7 +696,11 @@ where
     let mut run: RecvRun<'_, St, S> = RecvRun {
         reader,
         writer,
-        machine: ReceiverMachine::new(),
+        machine: if pairing {
+            ReceiverMachine::new_pair_transfer()
+        } else {
+            ReceiverMachine::new()
+        },
         current: None,
         events: &deps.events,
         timeouts: &deps.timeouts,
@@ -661,7 +710,7 @@ where
     };
 
     // Offer.
-    let offer_limit = if verified {
+    let offer_limit = if verified && !pairing {
         deps.timeouts.offer_verified
     } else {
         deps.timeouts.offer_unverified
@@ -685,7 +734,9 @@ where
         };
         match event {
             Ok(ReceiverEvent::OfferReady(req)) => break req,
-            Ok(ReceiverEvent::Pending | ReceiverEvent::Ignored) => {}
+            Ok(
+                ReceiverEvent::Pending | ReceiverEvent::Ignored | ReceiverEvent::PairingConfirmed,
+            ) => {}
             Ok(ReceiverEvent::PeerCancel(_)) => {
                 return closed(deps, &view, "cancelled").await;
             }
@@ -728,14 +779,21 @@ where
         .emit(AppEvent::OfferReceived {
             transfer_id: id,
             peer: view.clone(),
-            sas: (!verified).then_some(sas),
+            sas: show_sas.then_some(sas),
             files: request.files().to_vec(),
             total_bytes: request.total_size(),
+            pair_request: pairing,
         })
         .await;
 
-    // Consent.
-    let decision = match consent(verified, policy.accept) {
+    // Consent. A pair request is never accepted automatically.
+    let can_accept_once = pairing && may_accept_once(&policy, deps.clock.now(), peer.trust);
+    let consent_mode = if pairing {
+        pair_request_consent(policy.accept)
+    } else {
+        consent(verified, policy.accept)
+    };
+    let decision = match consent_mode {
         Consent::AutoAccept => Decision::Accept,
         Consent::AutoReject => Decision::Reject(RejectReason::Declined),
         Consent::Ask => {
@@ -745,9 +803,11 @@ where
             let offer = IncomingOffer {
                 transfer_id: id,
                 peer: view.clone(),
-                sas: (!verified).then_some(sas),
+                sas: show_sas.then_some(sas),
                 files: request.files().to_vec(),
                 total_bytes: request.total_size(),
+                pair_request: pairing,
+                can_accept_once,
             };
             let decision = timeout(deps.timeouts.consent, deps.interaction.decide_offer(&offer));
             tokio::pin!(decision);
@@ -800,6 +860,38 @@ where
             }
         }
     };
+    let mut decision = match decision {
+        // Accepting once is only possible where a plain transfer would be.
+        Decision::Accept if pairing && !can_accept_once => Decision::Reject(RejectReason::Declined),
+        Decision::AcceptAndPair if !pairing => Decision::Accept,
+        d => d,
+    };
+    // Pair and send: trust is stored first, then PairResult says whether it
+    // was; a failed store answers "no" and declines.
+    let mut store_failed = None;
+    if pairing {
+        let mut confirmed = false;
+        if decision == Decision::AcceptAndPair {
+            match store_pairing(&deps.trust, &deps.clock, &deps.events, &peer, view.clone()).await {
+                Ok(_) => confirmed = true,
+                Err(e) => {
+                    decision = Decision::Reject(RejectReason::Declined);
+                    store_failed = Some(e);
+                }
+            }
+        }
+        if confirmed && let Some(p) = pair_permit.as_mut() {
+            p.paired();
+        }
+        let sent = match run.machine.pair_result(confirmed) {
+            Ok(m) => run.writer.send(&m).await,
+            Err(p) => Err(p.to_transfer_error()),
+        };
+        if let Err(e) = sent {
+            let o = run.fail(e);
+            return finished(deps, o).await;
+        }
+    }
     match decision {
         Decision::Reject(reason) => {
             if let Ok(m) = run.machine.reject(reason) {
@@ -810,16 +902,16 @@ where
             if let Some(d) = run.domain.as_mut() {
                 let _ = d.apply(TransferEvent::Rejected(reason));
             }
-            return finished(
-                deps,
-                TransferOutcome::Rejected {
+            let outcome = match store_failed {
+                Some(e) => run.fail(e),
+                None => TransferOutcome::Rejected {
                     transfer_id: id,
                     reason,
                 },
-            )
-            .await;
+            };
+            return finished(deps, outcome).await;
         }
-        Decision::Accept => match run.machine.accept() {
+        Decision::Accept | Decision::AcceptAndPair => match run.machine.accept() {
             Ok(m) => {
                 if let Err(e) = run.writer.send(&m).await {
                     let o = run.fail(e);

@@ -68,6 +68,9 @@ interface SettingsStore {
 
     /** Off by default. */
     var autoAcceptPaired: Boolean
+
+    /** Whether devices that are not paired may ask to pair and send (ADR-0015). On by default. */
+    var pairRequests: Boolean
     var onboarded: Boolean
     var appearance: Appearance
 
@@ -87,6 +90,7 @@ class MemorySettingsStore(private val sdkInt: Int) : SettingsStore {
         }
 
     override var autoAcceptPaired: Boolean = false
+    override var pairRequests: Boolean = true
     override var onboarded: Boolean = false
     override var saveNoteShown: Boolean = false
 
