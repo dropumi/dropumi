@@ -3,7 +3,8 @@
 #
 # Gets the pinned Expo Exact checkout ready for building the apps (ADR-0017):
 # fetches exactly the commit in exact.lock into a cache outside the repository,
-# applies scripts/exact/patches/ in order, and checks the Bun version. Prints the
+# applies scripts/exact/patches/ in order, installs Exact's toolchain packages
+# from its own lockfile, and checks the Bun version. Prints the
 # checkout's path. Safe to run again: a ready checkout is reused.
 #
 # Usage: bash scripts/exact/setup.sh
@@ -29,8 +30,8 @@ fi
 have_bun="$(bun --version)"
 [[ "${have_bun}" == "${want_bun}" ]] || echo "warning: Bun ${have_bun} found; Exact at this commit was tried with ${want_bun}" >&2
 
-# The patches' checksums, so a changed patch set re-creates the checkout.
-patch_sum="$(cat "${here}"/patches/*.patch | shasum -a 256 | cut -c1-16)"
+# The patches' and this script's checksums: a change to either re-creates the checkout.
+patch_sum="$(cat "${here}"/patches/*.patch "${BASH_SOURCE[0]}" | shasum -a 256 | cut -c1-16)"
 marker="${dir}/.dropumi-ready"
 if [[ -f "${marker}" && "$(cat "${marker}")" == "${commit} ${patch_sum}" ]]; then
   echo "${dir}"
@@ -48,5 +49,7 @@ for patch in "${here}"/patches/*.patch; do
   git -C "${dir}" apply --whitespace=nowarn "${patch}"
   echo "applied $(basename "${patch}")" >&2
 done
+# Exact's own toolchain packages, from its lockfile only.
+(cd "${dir}" && bun install --frozen-lockfile >&2)
 printf '%s %s\n' "${commit}" "${patch_sum}" > "${marker}"
 echo "${dir}"

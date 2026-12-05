@@ -1,0 +1,45 @@
+{
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "Dropumi",
+  "short_name": "Dropumi",
+  "id": "io.github.dropumi.exact",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "io.github.dropumi.exact",
+    "name": "Dropumi"
+  },
+  "host": {
+    "macos": {
+      "minimumOS": "14.0"
+    },
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    "android": {
+      "maven": [
+        "net.java.dev.jna:jna:5.19.1"
+      ],
+      "queries": [
+        {
+          "package": "com.google.android.tethering"
+        }
+      ],
+      "permissions": [
+        "android.permission.ACCESS_NETWORK_STATE"
+      ]
+    }
+  },
+  "deploy": {
+    "store": {
+      "web": "0",
+      "macos": "0",
+      "ios": "0",
+      "android": "0"
+    }
+  }
+}
