@@ -107,6 +107,9 @@ struct TransfersScreen: View {
                 prompt: Text("Search files or devices").foregroundStyle(DS.textSecondary))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
+                // A placeholder is not a name: VoiceOver needs a label (the Mac
+                // audit's "Element has no description").
+                .accessibilityLabel(Text("Search files or devices"))
                 .accessibilityIdentifier("transfers.search")
             if !filter.query.isEmpty {
                 Button {
