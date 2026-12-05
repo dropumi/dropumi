@@ -1,0 +1,76 @@
+// UI tests of the consent prompt (ADR-0017 gate E2), on Exact's virtual clock
+// and with the core's state supplied as a fixed answer: a fake core, as the
+// native apps' UI state tests use. They check the rules of threat model G34
+// and R23: Accept works only 600 ms after a prompt appears, Return never
+// accepts, Escape or Back declines, an expired prompt cannot be accepted, and
+// the prompt stays until the core closes it.
+
+epoch 1800000000000
+answer source deviceIdentity with {"name": "Dropumi-TEST", "fingerprint": "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF"}
+answer source startReceiving with {"ok": true, "error": ""}
+answer source answer with {"ok": true, "error": ""}
+answer source coreState with {"ready": true, "receiving": true, "port": 47321, "everyoneUntil": 1800000600000, "promptId": "7", "promptKind": "offer", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "123456", "files": 1, "bytes": 20, "firstFile": "notes.txt", "expiresAt": 1800000120000}
+
+test "an unverified offer shows the code and the claimed name"
+  clock data
+  expect text "prompt.title" == "Unverified device wants to send notes.txt"
+  expect text "prompt.claims" == "claims “Maya's iPhone”"
+  expect text "prompt.code" == "Code 123456"
+
+test "Accept is disabled until 600 ms after the prompt appears"
+  clock data
+  expect disabled "prompt.accept"
+  clock +500
+  expect disabled "prompt.accept"
+  clock +150
+  expect enabled "prompt.accept"
+  tap "prompt.accept"
+  clock data
+  expect state lastAnswer == "accept"
+
+test "Return never accepts"
+  clock data
+  clock +700
+  type "prompt.title" key "Enter"
+  clock data
+  expect state lastAnswer != "accept"
+
+test "Escape or Back declines"
+  clock data
+  clock +700
+  back
+  clock data
+  expect state lastAnswer == "decline"
+
+test "Decline answers no"
+  clock data
+  clock +10
+  tap "prompt.decline"
+  clock data
+  expect state lastAnswer == "decline"
+
+test "an expired prompt cannot be accepted"
+  clock data
+  clock +121000
+  expect text "prompt.left" == "Expired"
+  expect disabled "prompt.accept"
+
+test "the prompt stays after an answer until the core closes it"
+  clock data
+  clock +700
+  tap "prompt.accept"
+  clock data
+  expect tree has "prompt.title"
+  answer source coreState with {"promptId": "", "promptKind": ""}
+  clock data
+  clock settle
+  expect tree missing "prompt.title"
+
+test "a code to compare shows Codes match, armed after 600 ms"
+  answer source coreState with {"ready": true, "receiving": true, "port": 47321, "everyoneUntil": 0, "promptId": "9", "promptKind": "code", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "654321", "files": 0, "bytes": 0, "firstFile": "", "expiresAt": 1800000120000}
+  clock data
+  expect text "prompt.title" == "Compare the code"
+  expect text "prompt.accept.label" == "Codes match"
+  expect disabled "prompt.accept"
+  clock +650
+  expect enabled "prompt.accept"
