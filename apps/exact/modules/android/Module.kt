@@ -98,7 +98,7 @@ private object Core {
     }
 
     private fun empty() = JSONObject()
-        .put("platform", "android").put("ready", false).put("receiving", false).put("port", 0).put("everyoneUntil", 0.0)
+        .put("platform", "android").put("address", "").put("ready", false).put("receiving", false).put("port", 0).put("everyoneUntil", 0.0)
         .put("promptId", "").put("promptKind", "").put("peer", "").put("claims", "").put("trusted", false)
         .put("code", "").put("files", 0).put("bytes", 0.0).put("firstFile", "").put("expiresAt", 0.0)
 }

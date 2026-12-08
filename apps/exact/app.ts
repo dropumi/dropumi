@@ -8,7 +8,7 @@ const unavailable = { ok: false, error: 'Dropumi runs only in the apps.' };
 
 // Without the native module (Exact's web host and its build checks): no core, no prompt.
 const idle: Result<'coreState'> = {
-  platform: '', ready: false, receiving: false, port: 0, everyoneUntil: 0,
+  platform: '', address: '', ready: false, receiving: false, port: 0, everyoneUntil: 0,
   promptId: '', promptKind: '', peer: '', claims: '', trusted: false, code: '',
   files: 0, bytes: 0, firstFile: '', expiresAt: 0,
 };

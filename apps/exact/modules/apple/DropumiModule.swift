@@ -62,6 +62,7 @@ private final class Core: @unchecked Sendable {
         let snapshot = node.snapshot()
         var out = Self.empty
         out["ready"] = true
+        out["address"] = Self.wifiAddress()
         if let receiver = snapshot.receiver {
             out["receiving"] = true
             out["port"] = Int(receiver.port)
@@ -82,8 +83,28 @@ private final class Core: @unchecked Sendable {
         }
     }
 
+    /// This device's first IPv4 address on a Wi-Fi or Ethernet interface
+    /// (`en…`), for a sender on the LAN. Shown locally only; never logged.
+    private static func wifiAddress() -> String {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return "" }
+        defer { freeifaddrs(list) }
+        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let interface = entry.pointee
+            guard let address = interface.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
+                  String(cString: interface.ifa_name).hasPrefix("en"),
+                  interface.ifa_flags & UInt32(IFF_UP) != 0, interface.ifa_flags & UInt32(IFF_LOOPBACK) == 0
+            else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                return String(cString: host)
+            }
+        }
+        return ""
+    }
+
     private static let empty: [String: Any] = [
-        "platform": "apple", "ready": false, "receiving": false, "port": 0, "everyoneUntil": 0.0,
+        "platform": "apple", "address": "", "ready": false, "receiving": false, "port": 0, "everyoneUntil": 0.0,
         "promptId": "", "promptKind": "", "peer": "", "claims": "", "trusted": false, "code": "",
         "files": 0, "bytes": 0.0, "firstFile": "", "expiresAt": 0.0,
     ]

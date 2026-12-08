@@ -16,6 +16,8 @@ shape Identity
 shape Core
   // "apple" or "android": which native module answers.
   platform: string
+  // This device's Wi-Fi IPv4 address, where the module knows it (Apple), else "".
+  address: string
   ready: bool
   receiving: bool
   port: number
@@ -127,6 +129,8 @@ component App
         text identity.fingerprint testId="identity.fingerprint"
         if core.receiving
           text `Receiving on port ${core.port}` testId="receive.port"
+          if core.address != ""
+            text `Address ${core.address}` testId="receive.address"
           text core.everyoneUntil > 0 ? "Everyone can send, with a code, for 10 minutes" : "Only paired devices can send" testId="receive.policy"
           button press=everyone testId="receive.everyone"
             text "Let everyone send for 10 minutes"
