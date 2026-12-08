@@ -26,6 +26,8 @@ pub enum ErrorCode {
     PairingRejected,
     /// A verification code was not confirmed.
     SasRejected,
+    /// The receiver does not take pair-and-send requests (an older version).
+    PairRequestUnsupported,
     /// The peer broke the protocol.
     ProtocolViolation,
     /// The peer exceeded a limit.
@@ -62,6 +64,7 @@ impl ErrorCode {
             "not_authorized" => Self::NotAuthorized,
             "pairing_rejected" => Self::PairingRejected,
             "sas_rejected" => Self::SasRejected,
+            "pair_request_unsupported" => Self::PairRequestUnsupported,
             "protocol_violation" => Self::ProtocolViolation,
             "limit_exceeded" => Self::LimitExceeded,
             "integrity" => Self::Integrity,
@@ -304,6 +307,7 @@ mod tests {
             TransferError::NotAuthorized,
             TransferError::PairingRejected,
             TransferError::SasRejected,
+            TransferError::PairRequestUnsupported,
             TransferError::ProtocolViolation("x"),
             TransferError::LimitExceeded("x"),
             TransferError::Integrity,

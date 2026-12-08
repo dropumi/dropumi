@@ -68,6 +68,7 @@ object LiveGraph {
                     mimeLookup = { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) },
                 ),
                 services = AndroidServiceStarter(app),
+                deviceNameSuggestion = { AndroidDeviceName.read(app) },
             )
         }
         return AppGraph(scope, loader, pendingShare, guard, ReceivedFileActions(app, paths.receiveDir))

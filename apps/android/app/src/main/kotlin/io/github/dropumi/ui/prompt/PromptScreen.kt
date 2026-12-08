@@ -13,6 +13,9 @@
 //   to with Tab or an arrow (MainActivity, KeyGate), never on focus Android
 //   gave a button by itself. On the code screen both choices are
 //   equal-weight outline buttons.
+// - A pair request (an offer with `pairRequest`, ADR-0015) adds "Pair &
+//   accept", and "Accept once" only where the core allows it; both are
+//   armed like Accept, and Decline is never held back.
 // - Accept and "Codes match" are enabled 600 ms after the prompt appears,
 //   and again 600 ms after the activity resumes or its window regains focus
 //   (PromptArming; AppModel ignores an earlier Accept whatever the UI does).
@@ -140,6 +143,7 @@ fun PromptHost(state: AppState, focus: FocusRequester) {
     LaunchedEffect(id) { focusManager.clearFocus(force = true) }
 
     val answer: (Boolean) -> Unit = { yes -> scope.launch { model.answer(prompt, yes) } }
+    val pairAndAccept: () -> Unit = { scope.launch { model.pairAndAccept(prompt) } }
     // Each button reports its focus, so an activation key acts only on one
     // the user moved focus to (MainActivity, KeyGate).
     val gate = LocalKeyGate.current
@@ -147,7 +151,11 @@ fun PromptHost(state: AppState, focus: FocusRequester) {
     val button: (String) -> Modifier = { name -> Modifier.gatedButton(gate, surface, name).testTag(name) }
     DropumiTheme(darkTheme = true) {
         when (prompt) {
-            is Prompt.Offer -> OfferPrompt(prompt, armed, waiting, focus, button, answer)
+            is Prompt.Offer -> if (prompt.pairRequest) {
+                PairRequestPrompt(prompt, armed, waiting, focus, button, answer, pairAndAccept)
+            } else {
+                OfferPrompt(prompt, armed, waiting, focus, button, answer)
+            }
             is Prompt.Code -> CodePrompt(prompt, armed, waiting, focus, button, answer)
         }
     }
@@ -162,10 +170,10 @@ private fun secondsLeft(expiresAtMs: ULong): Long {
 }
 
 /**
- * The frame both prompts share: navy, full window, scrolling content, then
- * the overlay notice, "Waiting…" and the two buttons at the bottom (side by
- * side, stacked from a font scale of 1.3). It takes every touch, so nothing
- * reaches the screen below.
+ * The frame every prompt shares: navy, full window, scrolling content, then
+ * the overlay notice, "Waiting…" and the buttons at the bottom (two side by
+ * side, stacked from a font scale of 1.3; three always stacked). It takes
+ * every touch, so nothing reaches the screen below.
  */
 @Composable
 private fun PromptLayout(
@@ -175,6 +183,7 @@ private fun PromptLayout(
     focus: FocusRequester,
     first: @Composable (Modifier) -> Unit,
     second: @Composable (Modifier) -> Unit,
+    third: (@Composable (Modifier) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val guard = LocalTouchGuard.current
@@ -227,7 +236,11 @@ private fun PromptLayout(
                     Text("Waiting…", style = DSType.meta, color = DSReceive.muted)
                 }
             }
-            if (largeText()) {
+            if (third != null) {
+                first(Modifier.fillMaxWidth())
+                second(Modifier.fillMaxWidth())
+                third(Modifier.fillMaxWidth())
+            } else if (largeText()) {
                 first(Modifier)
                 second(Modifier)
             } else {
@@ -304,6 +317,99 @@ private fun OfferPrompt(
     }
 }
 
+/**
+ * A pair request (ADR-0015): the sender asks to pair and send. The code is
+ * compared as in pairing; "Pair & accept" pairs both devices and accepts,
+ * "Accept once" (only where the core allows it) accepts without pairing.
+ * The name is only a claim until both screens showed the same code.
+ */
+@Composable
+private fun PairRequestPrompt(
+    offer: Prompt.Offer,
+    armed: Boolean,
+    waiting: Boolean,
+    focus: FocusRequester,
+    button: (String) -> Modifier,
+    answer: (Boolean) -> Unit,
+    pairAndAccept: () -> Unit,
+) {
+    val label = PeerLabel.of(offer.peer)
+    val left = secondsLeft(offer.expiresAtMs)
+    val canAccept = armed && !waiting && left > 0
+    val title = "Pair and receive?"
+    val decline: @Composable (Modifier) -> Unit = { m ->
+        OutlineButton(
+            "Decline",
+            { answer(false) },
+            enabled = !waiting,
+            color = Color.White,
+            outline = DSReceive.outline,
+            modifier = m.then(button("offer.decline")),
+        )
+    }
+    val pair: @Composable (Modifier) -> Unit = { m ->
+        PrimaryButton(
+            "Pair & accept",
+            pairAndAccept,
+            enabled = canAccept,
+            icon = DSIcons.check,
+            modifier = m.then(button("offer.pairAccept")),
+        )
+    }
+    val once: @Composable (Modifier) -> Unit = { m ->
+        OutlineButton(
+            "Accept once",
+            { answer(true) },
+            enabled = canAccept,
+            color = DSReceive.accent,
+            outline = DSReceive.accent,
+            modifier = m.then(button("offer.acceptOnce")),
+        )
+    }
+    PromptLayout(
+        title = title,
+        tag = "prompt.pairRequest",
+        waiting = waiting,
+        focus = focus,
+        first = decline,
+        second = if (offer.canAcceptOnce) once else pair,
+        third = if (offer.canAcceptOnce) pair else null,
+    ) {
+        Text(
+            title,
+            style = DSType.sectionHeading,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+        )
+        DeviceAvatar(size = 72.dp)
+        PeerIdentity(label, fingerprint = offer.peer.fingerprintDisplay)
+        Text(
+            "“" + offer.peer.claimedName + "” wants to pair and send you " +
+                Formatting.fileCount(offer.fileCount.toInt()) + ".",
+            style = DSType.body,
+            color = DSReceive.muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("prompt.pairLine"),
+        )
+        val code = offer.code
+        if (code != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Compare this code with the sender's screen", style = DSType.meta, color = DSReceive.muted, textAlign = TextAlign.Center)
+                SasCode(code)
+                Text(
+                    "Pair only if both screens show the same code. Paired devices can send to each other without a code.",
+                    style = DSType.meta,
+                    color = DSReceive.muted,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        OfferFiles(offer)
+        Expiry(left)
+    }
+}
+
 @Composable
 private fun CodePrompt(
     prompt: Prompt.Code,
@@ -315,8 +421,11 @@ private fun CodePrompt(
 ) {
     val label = PeerLabel.of(prompt.peer)
     val left = secondsLeft(prompt.expiresAtMs)
-    val pairing = prompt.purpose == CodePurpose.PAIRING
-    val title = if (pairing) "Pair with this device?" else "Check the code"
+    val title = when (prompt.purpose) {
+        CodePurpose.PAIRING -> "Pair with this device?"
+        CodePurpose.PAIR_AND_SEND -> "Pair and send?"
+        CodePurpose.UNVERIFIED_RECEIVER -> "Check the code"
+    }
     PromptLayout(
         title = title,
         tag = "prompt.code",
@@ -360,10 +469,12 @@ private fun CodePrompt(
         PeerIdentity(label, fingerprint = prompt.peer.fingerprintDisplay)
         SasCode(prompt.code)
         Text(
-            if (pairing) {
-                "Check that the other device shows the same code. Only then tap Codes match."
-            } else {
-                "This device isn't paired. Check that its screen shows the same code before anything is sent."
+            when (prompt.purpose) {
+                CodePurpose.PAIRING -> "Check that the other device shows the same code. Only then tap Codes match."
+                CodePurpose.PAIR_AND_SEND ->
+                    "Check that “" + (label.claim ?: label.title) + "” shows the same code. " +
+                        "If it does, both devices pair and your files are sent."
+                CodePurpose.UNVERIFIED_RECEIVER -> "This device isn't paired. Check that its screen shows the same code before anything is sent."
             },
             style = DSType.body,
             color = DSReceive.muted,

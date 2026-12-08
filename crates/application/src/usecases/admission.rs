@@ -4,13 +4,18 @@
 //! - at most 16 unauthenticated connections, 4 per remote IP (excess
 //!   connections are dropped immediately, without a queue);
 //! - at most 4 authenticated sessions (excess get `BUSY` at the preamble);
-//! - at most 1 active session per peer fingerprint (excess get `BUSY`).
+//! - at most 1 active session per peer fingerprint (excess get `BUSY`);
+//! - at most 1 pair-and-send request at a time, and none from an IP address
+//!   whose last request ended without trust in the past 60 s (excess get
+//!   `BUSY`; v1 §12.9).
 //!
 //! Permits release their slot when dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+
+use tokio::time::Instant;
 
 use dropumi_domain::identity::Fingerprint;
 
@@ -22,7 +27,14 @@ struct State {
     per_ip: HashMap<IpAddr, usize>,
     sessions: usize,
     fingerprints: HashSet<Fingerprint>,
+    pair_request_active: bool,
+    /// IP addresses refused pair requests until the given time.
+    pair_cooldowns: HashMap<IpAddr, Instant>,
 }
+
+/// At most this many addresses wait out a pair-request cooldown; once full,
+/// every new address is refused until one expires (fails closed).
+const MAX_PAIR_COOLDOWNS: usize = 1024;
 
 /// Shared admission state.
 #[derive(Debug, Clone)]
@@ -87,6 +99,59 @@ impl Admission {
             fp,
         })
     }
+
+    /// Admits a pair-and-send request from `ip`: none may be running, and
+    /// `ip` must not be cooling down after a request that ended without
+    /// trust.
+    #[must_use]
+    pub fn try_pair_request(&self, ip: IpAddr) -> Option<PairRequestPermit> {
+        let now = Instant::now();
+        let ok = self.with(|s| {
+            s.pair_cooldowns.retain(|_, until| *until > now);
+            if s.pair_request_active
+                || s.pair_cooldowns.contains_key(&ip)
+                || s.pair_cooldowns.len() >= MAX_PAIR_COOLDOWNS
+            {
+                return false;
+            }
+            s.pair_request_active = true;
+            true
+        });
+        ok.then(|| PairRequestPermit {
+            admission: self.clone(),
+            ip,
+            paired: false,
+        })
+    }
+}
+
+/// The one running pair-and-send request. Dropped without
+/// [`PairRequestPermit::paired`], its address cools down.
+#[derive(Debug)]
+pub struct PairRequestPermit {
+    admission: Admission,
+    ip: IpAddr,
+    paired: bool,
+}
+
+impl PairRequestPermit {
+    /// The request ended with trust on this side: no cooldown.
+    pub fn paired(&mut self) {
+        self.paired = true;
+    }
+}
+
+impl Drop for PairRequestPermit {
+    fn drop(&mut self) {
+        let (ip, paired) = (self.ip, self.paired);
+        let until = Instant::now() + self.admission.limits.pair_request_cooldown;
+        self.admission.with(|s| {
+            s.pair_request_active = false;
+            if !paired && s.pair_cooldowns.len() < MAX_PAIR_COOLDOWNS {
+                s.pair_cooldowns.insert(ip, until);
+            }
+        });
+    }
 }
 
 /// An unauthenticated connection slot.
@@ -131,6 +196,7 @@ impl Drop for SessionPermit {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::time::Duration;
 
     use super::*;
 
@@ -168,6 +234,52 @@ mod tests {
         drop(s1);
         assert!(!a.sessions_full());
         assert!(a.try_session(fp(1)).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_pair_request_at_a_time() {
+        let a = Admission::new(AdmissionLimits::default());
+        let ip = |n| IpAddr::V4(Ipv4Addr::new(10, 0, 0, n));
+        let mut first = a.try_pair_request(ip(1)).unwrap();
+        assert!(
+            a.try_pair_request(ip(2)).is_none(),
+            "a second request is busy"
+        );
+        first.paired();
+        drop(first);
+        assert!(
+            a.try_pair_request(ip(1)).is_some(),
+            "a request that paired leaves no cooldown"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pair_request_without_trust_cools_its_address_down() {
+        let a = Admission::new(AdmissionLimits::default());
+        let ip = |n| IpAddr::V4(Ipv4Addr::new(10, 0, 0, n));
+        drop(a.try_pair_request(ip(1)).unwrap());
+        assert!(a.try_pair_request(ip(1)).is_none(), "cooling down");
+        drop(a.try_pair_request(ip(2)).unwrap());
+        tokio::time::advance(Duration::from_secs(59)).await;
+        assert!(a.try_pair_request(ip(1)).is_none(), "still cooling down");
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(a.try_pair_request(ip(1)).is_some(), "the cooldown expired");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pair_cooldown_table_is_bounded_and_fails_closed() {
+        let a = Admission::new(AdmissionLimits::default());
+        for n in 0..MAX_PAIR_COOLDOWNS {
+            let ip = IpAddr::V4(Ipv4Addr::from(u32::try_from(n).unwrap()));
+            drop(a.try_pair_request(ip).unwrap());
+        }
+        let fresh = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
+        assert!(a.try_pair_request(fresh).is_none(), "full table refuses");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(
+            a.try_pair_request(fresh).is_some(),
+            "expired entries free it"
+        );
     }
 
     #[test]

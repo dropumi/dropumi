@@ -127,11 +127,11 @@ struct ConnectByAddressScreen: View {
         let target = target
         let name = trimmedAddress
         Task {
-            await model.sendDraft(to: target, targetName: name, allowUnverified: true)
+            // A paired device at this address gets a plain send; any other
+            // is asked to pair (both compare a code).
+            await model.sendDraft(to: target, targetName: name, pair: true)
             if model.draft.isEmpty {
-                router.nearbyPath = []
-                router.settingsPath = []
-                router.tab = .transfers
+                router.returnAfterSend()
             }
         }
     }

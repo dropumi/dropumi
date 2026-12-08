@@ -389,10 +389,15 @@ impl Agent {
 
     /// The first `event` (queued or still to come) within one step.
     fn wait_event(&mut self, event: &str) -> Value {
+        self.wait_event_within(event, STEP)
+    }
+
+    /// The first `event` (queued or still to come) within `limit`.
+    fn wait_event_within(&mut self, event: &str, limit: Duration) -> Value {
         if let Some(at) = self.events.iter().position(|v| v["event"] == event) {
             return self.events.remove(at).unwrap();
         }
-        let deadline = Instant::now() + STEP;
+        let deadline = Instant::now() + limit;
         loop {
             let v = self.read(deadline);
             self.check(
@@ -649,6 +654,138 @@ fn devices_android_mac_pair_and_send() {
     }
 }
 
+/// Pair and send (ADR-0015): B receives from paired devices only, with pair
+/// requests on; A, not paired, sends with `pair`. A confirms the code, B
+/// gets one pair request with the same code and pairs and accepts; the
+/// files arrive intact and each device then trusts the other.
+fn pair_send_first(a: &mut Agent, b: &mut Agent, files: &[(&str, u64)]) {
+    assert!(
+        !a.trusted().contains(&b.fp) && !b.trusted().contains(&a.fp),
+        "fresh identities: nothing is paired before the send"
+    );
+    let listening = b.request(
+        "receive",
+        json!({ "policy": "paired", "pair_requests": true, "expect_fp": a.fp }),
+    );
+    let address = b.address(&listening);
+    let list: Vec<Value> = files
+        .iter()
+        .map(|(name, bytes)| json!({ "name": name, "bytes": bytes }))
+        .collect();
+    a.request(
+        "send",
+        json!({ "address": address, "expect_fp": b.fp, "files": list, "pair": true }),
+    );
+    let mut sent = BTreeMap::new();
+    for _ in files {
+        let e = a.wait_event("sent_file");
+        let name = e["name"].as_str().unwrap_or("").to_owned();
+        let entry = (
+            e["bytes"].as_u64(),
+            e["sha256"].as_str().map(str::to_lowercase),
+        );
+        assert!(sent.insert(name, entry).is_none(), "one sent_file per file");
+    }
+    let code_a = a.wait_event("code");
+    assert!(is_code(&code_a["code"]), "a 6-digit code: {code_a}");
+    assert_eq!(code_a["peer_fp"], b.fp.as_str(), "A saw B's key");
+    let offer = b.wait_event("offer");
+    assert_eq!(offer["peer_fp"], a.fp.as_str(), "the offer is A's");
+    assert_eq!(offer["pair_request"], true, "A asks to pair: {offer}");
+    assert_eq!(offer["trusted"], false, "A is not paired yet");
+    assert_eq!(
+        offer["code"], code_a["code"],
+        "both sides show the same code"
+    );
+    assert_eq!(offer["accepted"], true, "B paired and accepted");
+    let mut received = BTreeMap::new();
+    for _ in files {
+        let e = b.wait_event("received");
+        let name = e["name"].as_str().unwrap_or("").to_owned();
+        let entry = (
+            e["bytes"].as_u64(),
+            e["sha256"].as_str().map(str::to_lowercase),
+        );
+        assert!(
+            received.insert(name, entry).is_none(),
+            "one received per file"
+        );
+    }
+    assert_eq!(received, sent, "every received file matches its sent one");
+    let finished = b.wait_event("receive_finished");
+    assert_eq!(finished["outcome"], "completed", "{finished}");
+    let result = a.wait_event("send_result");
+    assert_eq!(result["outcome"], "completed", "{result}");
+    let (fp_a, fp_b) = (a.fp.clone(), b.fp.clone());
+    for (agent, peer_fp) in [(&mut *a, fp_b), (&mut *b, fp_a)] {
+        let paired = agent.wait_event("paired");
+        assert_eq!(
+            paired["peer_fp"],
+            peer_fp.as_str(),
+            "{} paired with the other device",
+            agent.kind.label()
+        );
+    }
+    let (trusted_a, trusted_b) = (a.trusted(), b.trusted());
+    assert!(trusted_a.contains(&b.fp), "A trusts B: {trusted_a:?}");
+    assert!(trusted_b.contains(&a.fp), "B trusts A: {trusted_b:?}");
+}
+
+/// Pair and send for one pair A ↔ B, then B → A without a code.
+fn pair_send(kind_a: Kind, kind_b: Kind) {
+    let starting_a = Starting::launch(kind_a);
+    let starting_b = Starting::launch(kind_b);
+    let mut a = starting_a.connect();
+    let mut b = starting_b.connect();
+    eprintln!(
+        "A = {} ({}), B = {} ({})",
+        kind_a.label(),
+        a.hello["name"],
+        kind_b.label(),
+        b.hello["name"]
+    );
+    assert_ne!(a.fp, b.fp, "two distinct identities");
+    pair_send_first(
+        &mut a,
+        &mut b,
+        &[("first.bin", 3 * 1024 * 1024 + 7), ("first.txt", 20)],
+    );
+    // Paired now: the other way needs no code.
+    send_paired(
+        &mut b,
+        &mut a,
+        &[("back.bin", 3 * 1024 * 1024 + 7), ("back.txt", 20)],
+    );
+    a.quit();
+    b.quit();
+    a.finish();
+    b.finish();
+}
+
+#[test]
+#[ignore = "opt-in: DROPUMI_TEST_DEVICES=1, DROPUMI_TEST_APPLE_DEVICE, DROPUMI_TEST_LAN_ADDR and ANDROID_SERIAL (scripts/devices/interop.sh)"]
+fn devices_iphone_android_pair_send() {
+    if enabled(&[Kind::Iphone, Kind::Android]) {
+        pair_send(Kind::Iphone, Kind::Android);
+    }
+}
+
+#[test]
+#[ignore = "opt-in: DROPUMI_TEST_DEVICES=1, DROPUMI_TEST_APPLE_DEVICE and DROPUMI_TEST_LAN_ADDR (scripts/devices/interop.sh)"]
+fn devices_iphone_mac_pair_send() {
+    if enabled(&[Kind::Iphone, Kind::Mac]) {
+        pair_send(Kind::Iphone, Kind::Mac);
+    }
+}
+
+#[test]
+#[ignore = "opt-in: DROPUMI_TEST_DEVICES=1 and ANDROID_SERIAL (scripts/devices/interop.sh)"]
+fn devices_android_mac_pair_send() {
+    if enabled(&[Kind::Android, Kind::Mac]) {
+        pair_send(Kind::Android, Kind::Mac);
+    }
+}
+
 #[test]
 fn file_pattern_hash_is_the_agents() {
     // Byte i is (i * 31 + 7) % 251: 7, 38, 69, …
@@ -660,4 +797,90 @@ fn file_pattern_hash_is_the_agents() {
         pattern_sha256(0),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
+}
+
+/// How many sends the soak makes (`DROPUMI_TEST_SOAK_SENDS`, default 200) and
+/// how long the phone stays idle between them (`DROPUMI_TEST_SOAK_GAP_SECS`,
+/// default 0): the timeouts were seen after the app had been open a while.
+fn soak_settings() -> (u32, Duration) {
+    let number = |var: &str, default: u64| {
+        std::env::var(var)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(default)
+    };
+    let sends = u32::try_from(number("DROPUMI_TEST_SOAK_SENDS", 200)).unwrap_or(u32::MAX);
+    (
+        sends,
+        Duration::from_secs(number("DROPUMI_TEST_SOAK_GAP_SECS", 0)),
+    )
+}
+
+/// A send's result can take longer than one step when it times out: the
+/// app's own deadlines decide, and the soak wants the app's answer.
+const SOAK_SEND: Duration = Duration::from_secs(300);
+
+/// Soak (opt-in): one Android app session sends to the Mac app over Wi-Fi
+/// again and again, to catch sends that stop being answered after the app
+/// has been open a while (run file 2026-12-02-01, Finding 2: a phone's sends
+/// ended "No answer" for about 15 minutes). It stops at the first failed
+/// send and prints the app's result for it, whose history summary names the
+/// addresses the send tried and where it stalled. Longer than the 60 s test
+/// budget by design; never run by default.
+#[test]
+#[ignore = "opt-in soak: DROPUMI_TEST_DEVICES=1 and ANDROID_SERIAL (scripts/devices/interop.sh devices_soak_)"]
+fn devices_soak_android_sends_to_mac() {
+    if !enabled(&[Kind::Android, Kind::Mac]) {
+        return;
+    }
+    let (sends, gap) = soak_settings();
+    let starting_a = Starting::launch(Kind::Android);
+    let starting_b = Starting::launch(Kind::Mac);
+    let mut a = starting_a.connect();
+    let mut b = starting_b.connect();
+    pair_send_first(&mut a, &mut b, &[("pair.txt", 20)]);
+    let started = Instant::now();
+    let mut slowest = Duration::ZERO;
+    for i in 1..=sends {
+        let t0 = Instant::now();
+        let listening = b.request("receive", json!({ "policy": "paired", "expect_fp": a.fp }));
+        let address = b.address(&listening);
+        a.request(
+            "send",
+            json!({
+                "address": address,
+                "expect_fp": b.fp,
+                "files": [{ "name": format!("soak-{i}.bin"), "bytes": 65_543 }],
+            }),
+        );
+        let result = a.wait_event_within("send_result", SOAK_SEND);
+        if result["outcome"] != "completed" {
+            a.fail(&format!(
+                "send {i} of {sends} failed {:.0} s into the soak (address {address}): {result}",
+                started.elapsed().as_secs_f64()
+            ));
+        }
+        let finished = b.wait_event("receive_finished");
+        assert_eq!(finished["outcome"], "completed", "send {i}: {finished}");
+        // Only the results matter here; drop the per-file events.
+        a.events.retain(|v| v["event"] != "sent_file");
+        b.events
+            .retain(|v| v["event"] != "offer" && v["event"] != "received");
+        let took = t0.elapsed();
+        slowest = slowest.max(took);
+        eprintln!(
+            "soak: send {i}/{sends} completed in {:.2} s ({:.0} s in, slowest {:.2} s)",
+            took.as_secs_f64(),
+            started.elapsed().as_secs_f64(),
+            slowest.as_secs_f64()
+        );
+        if !gap.is_zero() {
+            // Idle time on purpose (the scenario), not synchronization.
+            std::thread::sleep(gap);
+        }
+    }
+    a.quit();
+    b.quit();
+    a.finish();
+    b.finish();
 }

@@ -54,10 +54,10 @@ use crate::prompts::{AnswerKind, PromptRegistry, UiInteraction};
 use crate::runtime::{Runtime, lock, on_app_thread};
 use crate::source::{CompositeSource, SendItem};
 use crate::types::{
-    AcceptMode, Direction, IdentityInfo, NearbyPeer, NodeConfig, NodeEvent, OfferedFile,
-    OperationKind, OperationResult, PairingResult, PeerInfo, Progress, Prompt, ReceiveOptions,
-    ReceivePolicy, ReceiverInfo, ReceiverStopReason, SendOptions, SendTarget, TransferResult,
-    TrustedDeviceInfo, policy_info,
+    AcceptMode, DialAttempt, DialOutcome, Direction, IdentityInfo, NearbyPeer, NodeConfig,
+    NodeEvent, OfferedFile, OperationKind, OperationResult, PairingResult, PeerInfo, Progress,
+    Prompt, ReceiveOptions, ReceivePolicy, ReceiverInfo, ReceiverStopReason, SendOptions,
+    SendTarget, TimeoutPhase, TransferResult, TrustedDeviceInfo, policy_info,
 };
 
 /// Files per send (protocol limit).
@@ -317,6 +317,9 @@ impl DropumiNode {
         let id = self
             .engine
             .applied(store.reset(), || store.load_or_create())?;
+        self.engine
+            .peers
+            .set_own_hint(Some(id.fingerprint().hint()));
         Ok(identity_info(&id))
     }
 
@@ -427,6 +430,11 @@ impl DropumiNode {
         if lock(&self.engine.state).browsing {
             return Ok(());
         }
+        // Never list this device itself, also as an earlier process advertised it.
+        let identity = self.engine.identity.load_or_create()?;
+        self.engine
+            .peers
+            .set_own_hint(Some(identity.fingerprint().hint()));
         let sink = self.engine.peers.sink();
         app_call(move || platform.start_browse(sink))?.map_err(|e| {
             DropumiError::DiscoveryUnavailable {
@@ -496,6 +504,23 @@ impl DropumiNode {
         Ok(r.info.clone())
     }
 
+    /// Changes whether devices that are not paired may ask to pair and
+    /// send, for sessions that start from now on.
+    ///
+    /// # Errors
+    /// `InvalidState` when not receiving.
+    pub fn set_pair_requests(&self, on: bool) -> Result<ReceiverInfo, DropumiError> {
+        self.engine.check_open()?;
+        let mut state = lock(&self.engine.state);
+        let ReceiverState::Running(r) = &mut state.receiver else {
+            return Err(DropumiError::state("not receiving"));
+        };
+        r.control.set_pair_requests(on);
+        r.options.pair_requests = on;
+        r.info.pair_requests = on;
+        Ok(r.info.clone())
+    }
+
     /// Cancels one incoming transfer; returns whether it was running.
     #[must_use]
     pub fn cancel_incoming(&self, transfer_id: String) -> bool {
@@ -524,6 +549,19 @@ impl DropumiNode {
         self.engine
             .prompts
             .answer(prompt_id, AnswerKind::Offer, accept)
+    }
+
+    /// Answers a pair request (an offer prompt with `pair_request`): both
+    /// screens show the same code, so pair with the sender and accept.
+    /// Trust is stored only if the sender confirmed the code too.
+    ///
+    /// # Errors
+    /// `PromptNotFound` if it is not waiting; `PromptKindMismatch` for a
+    /// code prompt or an offer that is not a pair request.
+    pub fn pair_and_accept(&self, prompt_id: u64) -> Result<(), DropumiError> {
+        self.engine
+            .prompts
+            .answer(prompt_id, AnswerKind::PairRequest, true)
     }
 
     /// Answers a code prompt: whether both screens show the same code.
@@ -884,6 +922,10 @@ fn map_event(event: AppEvent, ctx: PumpCtx) -> Option<NodeEvent> {
             },
             result: TransferResult::from(&outcome),
         },
+        AppEvent::Paired { peer } => NodeEvent::DevicePaired {
+            operation,
+            peer: PeerInfo::from(&peer),
+        },
         AppEvent::DiscoveryUnavailable { reason } => NodeEvent::DiscoveryUnavailable { reason },
         AppEvent::Warning { message } => NodeEvent::Warning { message },
         _ => return None,
@@ -891,13 +933,38 @@ fn map_event(event: AppEvent, ctx: PumpCtx) -> Option<NodeEvent> {
 }
 
 /// Forwards core events to the mailbox until the use case drops its sink.
+/// Returns the addresses an outgoing operation tried, in order (at most
+/// [`MAX_ADDRESSES`]): an address with no `DialFailed` is the one it
+/// connected to.
 async fn pump(
     mut rx: mpsc::Receiver<AppEvent>,
     ctx: PumpCtx,
     mailbox: Arc<Mailbox>,
     incoming: Arc<Mutex<HashSet<String>>>,
-) {
+) -> Vec<DialAttempt> {
+    let mut attempts: Vec<DialAttempt> = Vec::new();
     while let Some(event) = rx.recv().await {
+        if let PumpCtx::Outgoing(_) = ctx {
+            match &event {
+                AppEvent::Connecting { addr } if attempts.len() < MAX_ADDRESSES => {
+                    attempts.push(DialAttempt {
+                        addr: addr.to_string(),
+                        outcome: DialOutcome::Connected,
+                    });
+                }
+                AppEvent::DialFailed { addr, timed_out } => {
+                    let addr = addr.to_string();
+                    if let Some(a) = attempts.iter_mut().rev().find(|a| a.addr == addr) {
+                        a.outcome = if *timed_out {
+                            DialOutcome::TimedOut
+                        } else {
+                            DialOutcome::Refused
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
         if let PumpCtx::Incoming = ctx {
             match &event {
                 AppEvent::OfferReceived { transfer_id, .. } => {
@@ -915,6 +982,7 @@ async fn pump(
             mailbox.push(e);
         }
     }
+    attempts
 }
 
 fn usecase_code(e: &UseCaseError) -> ErrorCode {
@@ -998,18 +1066,26 @@ impl Engine {
     ) -> Result<(Vec<Target>, Option<FingerprintPrefix>), DropumiError> {
         match target {
             SendTarget::Nearby { instance } => {
-                let peer = self
-                    .peers
-                    .get(instance)
+                // The listed record first, then the device's older records
+                // (a stale one can point at a port that is closed now). They
+                // are dialled in order; another record is only tried when a
+                // connection fails, and the key check below is the same.
+                let records = self.peers.same_device(instance);
+                let peer = records
+                    .first()
+                    .cloned()
                     .ok_or_else(|| DropumiError::NotFound {
                         detail: "that device is no longer nearby".into(),
                     })?;
-                let targets: Vec<Target> = peer
-                    .addrs
-                    .iter()
-                    .take(MAX_ADDRESSES)
-                    .map(|ip| Target::Addr(SocketAddr::new(*ip, peer.port)))
-                    .collect();
+                let mut targets: Vec<Target> = Vec::new();
+                for record in &records {
+                    for ip in &record.addrs {
+                        let target = Target::Addr(SocketAddr::new(*ip, record.port));
+                        if targets.len() < MAX_ADDRESSES && !targets.contains(&target) {
+                            targets.push(target);
+                        }
+                    }
+                }
                 // A hint that names exactly one paired device pins that
                 // device's full key; the handshake then checks it before
                 // anything is sent. Without a match the send is unverified.
@@ -1111,6 +1187,7 @@ impl Engine {
             paths,
             expect,
             allow_unverified: options.allow_unverified,
+            pair: options.pair,
             throttle_bps: None,
             discover_timeout: Duration::ZERO,
             allow_loopback: true,
@@ -1147,11 +1224,18 @@ impl Engine {
                 });
                 use_case.run(request, cancel).await
             };
-            let _ = pump.await;
-            let result = match &outcome {
+            let attempts = pump.await.unwrap_or_default();
+            let mut result = match &outcome {
                 Ok(o) => TransferResult::from(o),
-                Err(e) => TransferResult::failed(usecase_code(e)),
+                Err(e) => {
+                    let mut r = TransferResult::failed(usecase_code(e));
+                    if let UseCaseError::Transfer(t) = e {
+                        r.timeout_phase = TimeoutPhase::of(t);
+                    }
+                    r
+                }
             };
+            result.attempts = attempts;
             if let Some(engine) = engine.upgrade() {
                 engine.finish_op(
                     op,
@@ -1371,6 +1455,7 @@ impl Engine {
             versions: SUPPORTED_VERSIONS.to_vec(),
         });
         // Filter our own records out before the platform reports them.
+        self.peers.set_own_hint(Some(identity.fingerprint().hint()));
         self.peers.add_own(&ad.instance);
         let requested = ad.instance.clone();
         let registered = on_app_thread(move || platform.advertise(ad)).await;
@@ -1398,7 +1483,8 @@ impl Engine {
     fn withdraw_advertisement(&self) {
         let instance = lock(&self.state).advertised.take();
         if let (Some(instance), Some(platform)) = (instance, self.platform.clone()) {
-            self.peers.remove_own(&instance);
+            // The name stays in the own-records filter: the platform can
+            // still report this record late, and it is never a peer.
             drop(on_app_thread(move || platform.withdraw(instance)));
         }
     }
@@ -1496,7 +1582,9 @@ impl Engine {
             policy: p,
             accept: a,
             everyone_until,
+            pair_requests: options.pair_requests,
         };
+        let pair_requests = options.pair_requests;
         {
             let mut state = lock(&self.state);
             state.receiver = ReceiverState::Running(Running {
@@ -1525,6 +1613,7 @@ impl Engine {
                     ReceiveConfig {
                         policy,
                         once: false,
+                        pair_requests,
                     },
                     cancel,
                 )

@@ -172,7 +172,7 @@ class AndroidInteropTest {
         file.writeBytes(ByteArray(3 * 1024 * 1024 + 7) { (it * 31 + 7).toByte() })
         status("file", mapOf("name" to file.name, "sha256" to sha256(file.readBytes())))
         model.addToDraft(listOf(OutgoingFile(file.name, file.length().toULong(), OutgoingFile.Source.Path(file.path))))
-        model.sendDraft(SendTarget.Address(address, cliFingerprint), "CLI", allowUnverified = true)
+        model.sendDraft(SendTarget.Address(address, cliFingerprint), "CLI", pair = false, allowUnverified = true)
         val entry = confirmCodeAndFinish(model, cliFingerprint)
         assertEquals(HistoryEntry.Outcome.COMPLETED, entry.outcome)
     }
@@ -196,7 +196,7 @@ class AndroidInteropTest {
             val shared = until(model, "the shared document in the draft") { it.draft.singleOrNull() }
             assertTrue("a content URI", shared.source is OutgoingFile.Source.Document)
             status("file", mapOf("name" to shared.name, "sha256" to sha256(ForeignProvider.content())))
-            model.sendDraft(SendTarget.Address(address, cliFingerprint), "CLI", allowUnverified = true)
+            model.sendDraft(SendTarget.Address(address, cliFingerprint), "CLI", pair = false, allowUnverified = true)
             val entry = confirmCodeAndFinish(model, cliFingerprint)
             assertEquals(HistoryEntry.Outcome.COMPLETED, entry.outcome)
         } finally {
@@ -307,7 +307,7 @@ class AndroidInteropTest {
             file.writeBytes(ByteArray(512 * 1024) { (it * 13).toByte() })
             status("file", mapOf("name" to file.name, "sha256" to sha256(file.readBytes())))
             model.addToDraft(listOf(OutgoingFile(file.name, file.length().toULong(), OutgoingFile.Source.Path(file.path))))
-            model.sendDraft(SendTarget.Nearby(peer.instance), peer.name, allowUnverified = true)
+            model.sendDraft(SendTarget.Nearby(peer.instance), peer.name, pair = false, allowUnverified = true)
             val entry = confirmCodeAndFinish(model, cliFingerprint)
             assertEquals(HistoryEntry.Outcome.COMPLETED, entry.outcome)
         } finally {
@@ -322,6 +322,10 @@ class AndroidInteropTest {
      * through `adb reverse`), says hello, then runs the driver's commands
      * one at a time (receive, wait_pairing, pair, send, trusted, quit) with
      * one JSON object per line each way, and sends events as things happen.
+     * Pair and send (ADR-0015): `send` takes `pair`, `receive` takes
+     * `pair_requests`; a pair request from the expected key is answered with
+     * Pair & accept, any other is declined; `paired` reports each device
+     * that became paired.
      * The other device reaches this one over Wi-Fi (the core listens on
      * every interface); only the control channel goes through adb. Answers
      * like the other scenarios: yes only for the expected fingerprint, once
@@ -374,6 +378,7 @@ class AndroidInteropTest {
                     hello()
                     launch { answerPrompts() }
                     launch { reportReceived() }
+                    launch { reportPaired() }
                     try {
                         serve()
                     } finally {
@@ -483,20 +488,29 @@ class AndroidInteropTest {
             return name != "quit"
         }
 
-        /** Receives with that policy and the accept mode Ask; replies once the receiver runs so. */
+        /**
+         * Receives with that policy, the accept mode Ask and pair requests
+         * (`pair_requests`, off by default) as asked, through the Settings
+         * switch; replies once the receiver runs so.
+         */
         private suspend fun receive(command: JSONObject, reply: JSONObject) {
             val everyone = when (val policy = command.getString("policy")) {
                 "paired" -> false
                 "everyone" -> true
                 else -> throw IllegalArgumentException("unknown policy $policy")
             }
+            val pairRequests = command.optBoolean("pair_requests", false)
             receiveExpect = command.getString("expect_fp")
             receivePairedOnly = !everyone
+            if (model.state.value.pairRequests != pairRequests) model.setPairRequests(pairRequests)
             val visibility = if (everyone) ReceiveVisibility.EVERYONE else ReceiveVisibility.PAIRED_ONLY
             if (model.state.value.onboarded) model.setVisibility(visibility) else model.finishOnboarding(visibility)
             if (model.state.value.autoAcceptPaired) model.setAutoAcceptPaired(false)
             val info = until(model, "receiving with that policy") { s ->
-                s.receiver?.takeIf { it.accept == AcceptMode.PROMPT && (it.policy is ReceivePolicy.Everyone) == everyone }
+                s.receiver?.takeIf {
+                    it.accept == AcceptMode.PROMPT && (it.policy is ReceivePolicy.Everyone) == everyone &&
+                        it.pairRequests == pairRequests
+                }
             }
             reply.put("port", info.port.toInt()).put("addresses", JSONArray(wifiAddresses()))
         }
@@ -554,12 +568,16 @@ class AndroidInteropTest {
 
         /**
          * Writes the files (byte i is (i * 31 + 7) % 251) and sends them to
-         * that address with the expected key pinned, as the Send screen does;
-         * replies once the send runs.
+         * that address with the expected key pinned; replies once the send
+         * runs. With `pair` (off by default) it sends as the Send screen does
+         * to a device that is not paired (pair and send, never a plain
+         * unverified send); without it, a receiver that is not paired may
+         * take the files after a code (Everyone mode).
          */
         private suspend fun send(command: JSONObject) {
             val address = command.getString("address")
             val expect = command.getString("expect_fp")
+            val pair = command.optBoolean("pair", false)
             val specs = command.getJSONArray("files")
             sendExpect = expect
             val dir = File(sourceDir(), "send-${command.opt("id")}")
@@ -583,7 +601,7 @@ class AndroidInteropTest {
             val before = HashSet<String>()
             for (entry in model.state.value.history) before.add(entry.id)
             model.addToDraft(files)
-            model.sendDraft(SendTarget.Address(address, expect), "Peer", allowUnverified = true)
+            model.sendDraft(SendTarget.Address(address, expect), "Peer", pair = pair, allowUnverified = !pair)
             if (model.state.value.draft.isNotEmpty()) {
                 model.clearDraft()
                 throw IllegalStateException("not sent: ${model.state.value.banner?.title}")
@@ -606,7 +624,9 @@ class AndroidInteropTest {
         /**
          * Answers every prompt in turn, as the user would: an offer only from
          * the expected key (and, when receiving from paired devices only, a
-         * paired one); a code only from the key the pairing or send expects.
+         * paired one); a pair request with Pair & accept only from the
+         * expected key, any other declined; a code only from the key the
+         * pairing or send expects.
          */
         private suspend fun answerPrompts() {
             val handled = HashSet<Long>()
@@ -614,13 +634,17 @@ class AndroidInteropTest {
                 val prompt = next { s -> s.currentPrompt?.takeIf { it.promptId.toLong() !in handled } }
                 handled.add(prompt.promptId.toLong())
                 val yes: Boolean
+                var pairAndAccept = false
                 if (prompt is Prompt.Offer) {
                     val expect = receiveExpect
-                    yes = expect != null && prompt.peer.fingerprint == expect && (!receivePairedOnly || prompt.peer.trusted)
+                    val expected = expect != null && prompt.peer.fingerprint == expect
+                    pairAndAccept = prompt.pairRequest
+                    yes = expected && (prompt.pairRequest || !receivePairedOnly || prompt.peer.trusted)
                     emit(
                         event("offer")
                             .put("peer_fp", prompt.peer.fingerprint)
                             .put("trusted", prompt.peer.trusted)
+                            .put("pair_request", prompt.pairRequest)
                             .put("code", prompt.code ?: "")
                             .put("files", prompt.fileCount.toLong())
                             .put("accepted", yes),
@@ -634,12 +658,27 @@ class AndroidInteropTest {
                     yes = expect != null && code.peer.fingerprint == expect
                 }
                 try {
-                    answer(model, prompt, yes)
+                    answer(model, prompt, yes, pairAndAccept)
                 } catch (e: TimeoutCancellationException) {
                     // The prompt never armed (or closed first): say so, and decline.
                     status("agent_answer_timeout", mapOf("yes" to yes.toString()))
                     model.answer(prompt, false)
                 }
+            }
+        }
+
+        /**
+         * Each device that becomes paired (by any path): the model refreshes
+         * the paired list on the core's DevicePaired, so a fingerprint new to
+         * the list is reported once.
+         */
+        private suspend fun reportPaired() {
+            val seen = HashSet<String>()
+            for (device in model.state.value.trusted) seen.add(device.fingerprint)
+            while (true) {
+                val added = next { s -> s.trusted.firstOrNull { it.fingerprint !in seen } }
+                seen.add(added.fingerprint)
+                emit(event("paired").put("peer_fp", added.fingerprint))
             }
         }
 
@@ -794,7 +833,8 @@ class AndroidInteropTest {
      * timer (PromptScreen: ARM_AFTER_MS after the arming epoch began): the
      * model ignores an Accept for a prompt that is not armed.
      */
-    private suspend fun answer(model: AppModel, prompt: Prompt, yes: Boolean) {
+    /** Answers [prompt] once it is armed (for yes); [pairAndAccept] answers a pair request's yes with Pair & accept. */
+    private suspend fun answer(model: AppModel, prompt: Prompt, yes: Boolean, pairAndAccept: Boolean = false) {
         val id = prompt.promptId
         if (yes) {
             withTimeout(STEP_MS) {
@@ -806,7 +846,7 @@ class AndroidInteropTest {
                 }
             }
         }
-        model.answer(prompt, yes)
+        if (yes && pairAndAccept) model.pairAndAccept(prompt) else model.answer(prompt, yes)
     }
 
     /**

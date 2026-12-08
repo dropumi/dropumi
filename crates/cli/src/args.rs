@@ -183,6 +183,10 @@ pub struct ReceiveArgs {
     /// Exit after the first transfer offer.
     #[arg(long)]
     pub once: bool,
+    /// Let devices that are not paired ask to pair and send (you compare a
+    /// code, then pair and accept).
+    #[arg(long)]
+    pub pair_requests: bool,
     #[command(flatten)]
     pub listen_opts: ListenArgs,
     #[command(flatten)]
@@ -205,6 +209,10 @@ pub struct SendArgs {
     /// Allow an untrusted receiver after confirming a 6-digit code.
     #[arg(long)]
     pub allow_unverified: bool,
+    /// Pair with an untrusted receiver and send: both compare a 6-digit
+    /// code; the receiver must run `receive --pair-requests`.
+    #[arg(long, conflicts_with = "allow_unverified")]
+    pub pair: bool,
     /// Per-address connect timeout.
     #[arg(long, default_value_t = 3000)]
     pub connect_timeout_ms: u64,

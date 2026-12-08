@@ -88,6 +88,10 @@ pub enum TransferError {
     /// The local user rejected the short authentication string.
     #[error("the verification code was not confirmed")]
     SasRejected,
+    /// The receiver closed the session on a pair-and-send request: it
+    /// does not implement pair and send (an older version).
+    #[error("the device does not take pair-and-send requests (it may need a newer Dropumi)")]
+    PairRequestUnsupported,
     /// The peer broke the protocol.
     #[error("protocol violation: {0}")]
     ProtocolViolation(&'static str),
@@ -138,6 +142,7 @@ impl TransferError {
             Self::NotAuthorized => "not_authorized",
             Self::PairingRejected => "pairing_rejected",
             Self::SasRejected => "sas_rejected",
+            Self::PairRequestUnsupported => "pair_request_unsupported",
             Self::ProtocolViolation(_) => "protocol_violation",
             Self::LimitExceeded(_) => "limit_exceeded",
             Self::Integrity => "integrity",
@@ -176,6 +181,7 @@ mod tests {
             TransferError::NotAuthorized,
             TransferError::PairingRejected,
             TransferError::SasRejected,
+            TransferError::PairRequestUnsupported,
             TransferError::ProtocolViolation("x"),
             TransferError::LimitExceeded("x"),
             TransferError::Integrity,

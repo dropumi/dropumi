@@ -26,6 +26,7 @@ mod failure;
 mod ffi_interop;
 // The apps against the CLI (opt-in: DROPUMI_TEST_APPLE=1, DROPUMI_TEST_ANDROID=1).
 mod interop;
+mod pair_and_send;
 mod pairing;
 mod policy;
 mod security;

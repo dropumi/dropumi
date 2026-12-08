@@ -5,6 +5,7 @@ import io.github.dropumi.ffi.ReceivePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsTest {
@@ -19,6 +20,12 @@ class SettingsTest {
         store.visibility = ReceiveVisibility.EVERYONE
         assertEquals(ReceiveVisibility.PAIRED_ONLY, store.visibility)
         assertFalse(store.autoAcceptPaired)
+    }
+
+    /** Pair requests are on by default (ADR-0015 §4). */
+    @Test
+    fun pairRequestsAreOnByDefault() {
+        assertTrue(MemorySettingsStore(sdkInt = 36).pairRequests)
     }
 
     @Test

@@ -84,7 +84,7 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
 - **Prompt safety.** No prompt is answered without a tap; there is no default action; Back and Escape decline; Accept is armed 600 ms after the prompt shows and again after the app resumes or regains focus, and `AppModel` ignores an earlier Accept. A tap that passed through another app's overlay is dropped on prompts and trust or policy confirmations and ignored on Send; on API 31+ overlays are hidden while a prompt shows (weaker on API 26-30, disclosed). Nothing shows on the lock screen. A nearby device is never labelled "Paired" before its key is checked.
 - **Sharing into Dropumi.** `ShareActivity` takes files from the share sheet; `UriGuard` refuses `file://` URIs, Dropumi's own providers and any document whose descriptor is one of Dropumi's configuration or history files, before any read. Documents of unknown size are staged in app-private storage under a sanitized name.
 - **Received files stay private.** They are kept in app-private storage (0700, files 0600, never overwritten) until you Save (to Downloads on API 29+, to a folder you pick on API 26-28; never overwrites), Share or Open them. No storage permission.
-- **Discovery.** An NSD adapter, browse-only for now: Android cannot choose the advertised host name, and the app advertises only on Android and module versions observed to publish a random one. None has been observed, so other devices reach an Android device only through an address typed by hand. A paired device stores no address, so pairing does not change this; it only removes the code check.
+- **Discovery.** An NSD adapter. Android cannot choose the advertised host name, so the app advertises only on Android and module versions observed not to publish the system host name: so far API 36 and API 37 with Connectivity module 372038420 (one phone, measured on Android 16 on 2026-10-30 and again after its Android 17 update on 2026-12-01), where other devices list it. Elsewhere it is browse-only, and other devices reach it through an address typed by hand.
 - **Transfers keep running after you leave the app** (a `dataSync` foreground service with a private progress notification). Leaving the app stops accepting new connections.
 - **Storage and privacy.** The identity in `noBackupFilesDir`, excluded from cloud backup and device transfer (ADR-0014). Nothing is written to logcat. No traffic beyond the LAN peer and mDNS; the EmojiCompat initializer and the profile-installer receiver are removed.
 - **Licences.** OFL (Plus Jakarta Sans), ISC and MIT (Lucide icons), the Apache notices of AndroidX, Compose, Kotlin, kotlinx and JNA, and the notices of the Rust crates in the core, under Settings › Licences.
@@ -103,6 +103,64 @@ Milestone 2a adds `dropumi-ffi`, the bridge the native apps use, and the core ch
 - ADR-0014's macOS row now matches the app: the configuration folder is excluded from backups (Time Machine too).
 - Threat model: goals G34 to G38; R21 and R23 updated for the Apple apps. `discovery.md`: the Apple adapter and the iOS 27.0 simulator observation.
 - `scripts/ffi/build-apple.sh` stamps the XCFramework with a hash of only the crates `dropumi-ffi` links (`scripts/ffi/core-sources-hash.sh`).
+
+#### Pair and send ([ADR-0015](docs/adr/0015-pair-and-send.md), proposed)
+
+- **Protocol:** a third Hello intent, `3` PAIR_TRANSFER ([v1 §12.9](docs/protocol/v1.md#129-pair-and-send-sessions)). One session pairs the two devices and sends the files:
+  1. the sender confirms the code and sends `PairResult{true}` before its offer;
+  2. the receiver gets one prompt with the code and the files, and answers with a PairResult before Accept or Reject;
+  3. trust is stored on both sides only when both users confirmed the code.
+
+  Older drafts close the connection on intent 3, and no trust is created.
+- **Receiver:**
+  - pair requests are accepted only when switched on, and are never accepted automatically;
+  - "accept once" exists only where a plain transfer would be allowed;
+  - one request at a time;
+  - a 60 s cooldown per address after a request that ended without pairing.
+- **CLI:**
+  - `send --pair`;
+  - `receive --pair-requests` (off by default);
+  - the control command `{"cmd":"pair"}`;
+  - `pair_request` in `offer_received`;
+  - the failure code `pair_request_unsupported` (exit 7).
+- **FFI:**
+  - `SendOptions.pair`, `ReceiveOptions.pair_requests` and `set_pair_requests`;
+  - `pair_request` and `can_accept_once` in offer prompts;
+  - `pair_and_accept(prompt_id)`, `CodePurpose::PairAndSend` and `NodeEvent::DevicePaired`.
+- Manual pairing and the one-shot pairing window are unchanged. Threat model: goal G46, residual risk R25.
+
+#### Fixed (found by the real-device auto-test)
+
+- **"Pair again".** When a device removed the pairing but this one still had it, a send ended at "Only paired
+  devices". The apps now say "“‹name›” no longer trusts this device" and offer **Pair again**. The tap forgets the
+  device here and resends the same files as a pair request, so both people compare a code. Nothing happens without
+  the tap. Tests: `PairAgainTests` (Swift) and `AppModelTest` (Android).
+
+- **A send that ends "No answer" now says what it tried.** The core reports each address that failed (`dial_failed`
+  in the CLI's JSON output), and `TransferResult` carries the addresses tried (`attempts`) and where a timeout happened
+  (`timeout_phase`). The apps add one line to that transfer's history entry, for example "No answer. Tried
+  192.0.2.10:47321 and 198.51.100.7:47321: no reply." The addresses stay in this device's own history: never in
+  logs and never sent to a peer. Prompted by a Galaxy whose sends timed out for 15 minutes while it could still
+  receive; the cause could not be confirmed without this. Tests: `dial_reports_each_failed_candidate`,
+  `ffi refused_send_lists_the_address_it_tried`, `ffi handshake_timeout_reports_the_phase`,
+  `ffi completed_send_records_the_connected_address`, `TriedAddressesSummaryTests` (Swift),
+  `TriedAddressesSummaryTest` (Android).
+
+- **A device no longer lists itself after the app restarts** (seen on a Galaxy, Android 17: for a moment after a
+  relaunch, the killed process's record was still reported under a name the new process never knew). The facade also
+  filters every record carrying this device's own `fp` hint; a display filter only, since the key is checked on every
+  connection. Regression tests: `ffi/discovery own_record_from_an_earlier_process_is_not_listed`,
+  `ffi/discovery reset_identity_changes_the_own_hint`.
+
+- **A device no longer lists itself in Nearby** after its receiver restarts (seen on a Galaxy, Android 16, after
+  pairing). The facade now keeps a withdrawn advertisement's name in its own-records filter (the last 64 names), since
+  the platform can still report the old record until its goodbye arrives. Regression test:
+  `ffi/discovery withdrawn_own_instance_is_never_listed`.
+- **One row per device in Nearby, and a send no longer dials a stale record's closed port.** A device that was killed
+  left its old record cached (Android NSD), so the Galaxy listed the Mac twice and the newer row could fail with "No
+  answer". Records with the same hint and name are now one row (the newest), and a nearby send falls back to the
+  device's other records when a connection fails. The key check is unchanged. Regression test:
+  `ffi/discovery nearby_send_falls_back_to_the_devices_live_record`.
 
 #### Core changes (each test-first)
 

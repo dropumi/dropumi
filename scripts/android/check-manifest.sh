@@ -5,8 +5,8 @@
 # - the requested permissions are exactly the allowlist below, and the only
 #   permission the app declares is androidx.core's signature-level
 #   <applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION;
-# - there is no <queries> element (the Tethering module entry comes with the
-#   first API 33+ entry on the R21 gate's allowlist, HostLabelGate.kt);
+# - the only <queries> entry is the Tethering module's package, which the R21
+#   gate reads (HostLabelGate.kt);
 # - the exported components are exactly MainActivity and ShareActivity (a
 #   component counts as exported unless android:exported is the literal
 #   "false", or is absent and the component has no intent filter; a
@@ -87,8 +87,9 @@ for tag in ("permission-group", "permission-tree"):
     if root.find(tag) is not None:
         problems.append(f"unexpected <{tag}>")
 
-if root.find("queries") is not None:
-    problems.append("unexpected <queries> (none is allowlisted yet)")
+queried = [q for qs in root.iter("queries") for q in qs]
+if [(q.tag, q.get(A + "name")) for q in queried] != [("package", "com.google.android.tethering")]:
+    problems.append(f"<queries> must hold only the Tethering module's package, got {[(q.tag, q.attrib) for q in queried]}")
 
 app = root.find("application")
 if app is None:
@@ -163,7 +164,7 @@ if problems:
         print(f"FAIL {label}: {p}")
     sys.exit(1)
 print(f"ok   {label}: {len(set(requested))} permissions, exported {sorted(short(n) for n in exported)}, "
-      f"providers {len(by_kind['provider'])}, no receivers, no <queries>, backup rules set")
+      f"providers {len(by_kind['provider'])}, no receivers, <queries> only for the Tethering module, backup rules set")
 PY
   then
     status=1

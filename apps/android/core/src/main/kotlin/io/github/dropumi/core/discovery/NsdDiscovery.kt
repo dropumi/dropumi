@@ -9,6 +9,7 @@
 package io.github.dropumi.core.discovery
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import io.github.dropumi.ffi.BrowseSink
 import io.github.dropumi.ffi.BrowseSinkInterface
@@ -37,17 +38,28 @@ class NsdDiscovery(val adapter: NsdAdapterCore) : PlatformDiscovery {
     }
 
     companion object {
+        /** The Connectivity module's version code, or null (below API 33, or unreadable). */
+        private fun moduleVersion(context: Context): Long? {
+            if (Build.VERSION.SDK_INT < HostLabelGate.MODULE_SDK) return null
+            return try {
+                context.packageManager
+                    .getPackageInfo(HostLabelGate.MODULE_PACKAGE, PackageManager.MATCH_APEX)
+                    .longVersionCode
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         const val ADVERTISE_FAILED = "advertising failed"
         const val WITHDRAW_FAILED = "withdrawing the advertisement failed"
         const val BROWSE_FAILED = "browsing could not start"
         const val STOP_FAILED = "browsing could not stop"
 
         /**
-         * The adapter for this device. The Connectivity module version is not
-         * read: no API 33+ pair is on the gate's allowlist (spike S-AN2 has not
-         * run), so the gate is closed there either way. Reading it needs a
-         * `<queries>` entry for the module package, which comes with the first
-         * 33+ allowlist entry.
+         * The adapter for this device. From API 33 NSD runs in the
+         * Connectivity module, whose version the gate needs (the manifest's
+         * `<queries>` entry makes it visible); an unreadable version keeps
+         * the gate closed.
          */
         fun create(context: Context, addresses: LocalAddresses): NsdDiscovery {
             val executor = NsdAdapterCore.newExecutor()
@@ -55,7 +67,7 @@ class NsdDiscovery(val adapter: NsdAdapterCore) : PlatformDiscovery {
                 port = AndroidNsdPort(context, executor),
                 gate = HostLabelGate.OBSERVED,
                 sdkInt = Build.VERSION.SDK_INT,
-                moduleVersion = null,
+                moduleVersion = moduleVersion(context),
                 ipv4Addresses = addresses::ipv4,
                 executor = executor,
             )

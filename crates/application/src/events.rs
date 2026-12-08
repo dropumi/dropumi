@@ -124,6 +124,15 @@ pub enum AppEvent {
         /// Address.
         addr: SocketAddr,
     },
+    /// A candidate failed; the next one is tried. Local only: the apps keep
+    /// it in this device's history so a send that ends "No answer" shows the
+    /// addresses it tried. Never logged and never sent to a peer.
+    DialFailed {
+        /// Address.
+        addr: SocketAddr,
+        /// It did not answer in time (otherwise refused or unreachable).
+        timed_out: bool,
+    },
     /// A secure channel is up.
     Connected {
         /// The peer.
@@ -155,12 +164,14 @@ pub enum AppEvent {
         transfer_id: TransferId,
         /// The sender.
         peer: PeerView,
-        /// Verification code for unverified senders.
+        /// Verification code for unverified senders and pair requests.
         sas: Option<SasCode>,
         /// Offered files (names are untrusted wire names).
         files: Vec<FileEntry>,
         /// Total bytes.
         total_bytes: u64,
+        /// The sender asks to pair as well (ADR-0015).
+        pair_request: bool,
     },
     /// The offer was accepted.
     Accepted {

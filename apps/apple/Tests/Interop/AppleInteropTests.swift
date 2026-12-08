@@ -113,7 +113,7 @@ struct AppleInteropTests {
         model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: false)])
         await model.sendDraft(
             to: .address(address: address, expectFingerprint: cliFingerprint), targetName: "CLI",
-            allowUnverified: true)
+            pair: false, allowUnverified: true)
         let prompt = try await waitForPrompt(model)
         guard case let .code(_, _, peer, code, purpose, _) = prompt else {
             throw InteropFailure(message: "expected a code prompt")
@@ -135,7 +135,7 @@ struct AppleInteropTests {
         let port = try await until("receiving") { model.receiver?.port }
         Interop.status("listening", ["port": String(port), "addresses": Interop.wifiAddresses()])
         let prompt = try await waitForPrompt(model)
-        guard case let .offer(_, _, peer, code, files, _, _, _) = prompt else {
+        guard case let .offer(_, _, peer, code, _, _, files, _, _, _) = prompt else {
             throw InteropFailure(message: "expected an offer")
         }
         let matches = peer.fingerprint == cliFingerprint && !peer.trusted
@@ -254,7 +254,8 @@ struct AppleInteropTests {
         try Data((0..<(512 * 1024)).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: file)
         Interop.status("file", ["name": file.lastPathComponent, "sha256": try Interop.sha256(file)])
         model.addToDraft([OutgoingFile(url: file, securityScoped: false, staged: false)])
-        await model.sendDraft(to: .nearby(instance: peer.instance), targetName: peer.name, allowUnverified: true)
+        await model.sendDraft(
+            to: .nearby(instance: peer.instance), targetName: peer.name, pair: false, allowUnverified: true)
         let prompt = try await waitForPrompt(model)
         guard case let .code(_, _, codePeer, code, _, _) = prompt else {
             throw InteropFailure(message: "expected a code prompt")
@@ -338,8 +339,11 @@ final class InteropAgent {
     private var receiveRule: (paired: Bool, fingerprint: String)?
     /// The fingerprint a pairing code is confirmed for.
     private var pairFingerprint: String?
-    /// The fingerprint a sender's code (unverified receiver) is confirmed for.
+    /// The fingerprint a sender's code (unverified receiver, or pair and
+    /// send) is confirmed for.
     private var sendFingerprint: String?
+    /// Paired devices already reported (`paired` events).
+    private var reportedPaired: Set<String>?
     /// The pairing operation whose result is still to be reported.
     private var pairOperation: UInt64?
     /// Whether this agent is on the pairing screen (`wait_pairing`).
@@ -444,8 +448,10 @@ final class InteropAgent {
             throw InteropFailure(message: "unknown policy \(policy)")
         }
         let paired = policy == "paired"
+        let pairRequests = command["pair_requests"] as? Bool ?? false
         receiveRule = (paired, try Self.string(command, "expect_fp"))
         if model.autoAcceptPaired { await model.setAutoAcceptPaired(false) }
+        if model.pairRequests != pairRequests { await model.setPairRequests(pairRequests) }
         let visibility: ReceiveVisibility = paired ? .pairedOnly : .everyone
         if model.onboarded {
             await model.setVisibility(visibility)
@@ -454,7 +460,8 @@ final class InteropAgent {
         }
         let model = model
         let info = try await until("receiving (\(policy))") { () -> ReceiverInfo? in
-            guard !model.receivingPausedForPairing, let info = model.receiver, info.accept == .prompt else {
+            guard !model.receivingPausedForPairing, let info = model.receiver, info.accept == .prompt,
+                  info.pairRequests == pairRequests else {
                 return nil
             }
             switch info.policy {
@@ -509,6 +516,7 @@ final class InteropAgent {
     private func send(_ command: [String: Any]) async throws -> [String: Any] {
         let address = try Self.string(command, "address")
         let fingerprint = try Self.string(command, "expect_fp")
+        let pair = command["pair"] as? Bool ?? false
         guard let specs = command["files"] as? [[String: Any]], !specs.isEmpty else {
             throw InteropFailure(message: "missing files")
         }
@@ -533,7 +541,7 @@ final class InteropAgent {
         let before = Set(model.active.map(\.id))
         await model.sendDraft(
             to: .address(address: address, expectFingerprint: fingerprint), targetName: "Interop peer",
-            allowUnverified: true)
+            pair: pair, allowUnverified: !pair)
         guard model.draft.isEmpty,
               let record = model.active.first(where: { $0.direction == .outgoing && !before.contains($0.id) })
         else {
@@ -553,30 +561,50 @@ final class InteropAgent {
             await answer(prompt)
         }
         reportPairing()
+        reportPaired()
         reportIncoming()
         reportOutgoing()
     }
 
+    /// A device that became paired (by any path) is reported once.
+    private func reportPaired() {
+        let now = Set(model.trusted.map(\.fingerprint))
+        guard let known = reportedPaired else {
+            reportedPaired = now
+            return
+        }
+        for fingerprint in now.subtracting(known).sorted() {
+            emit(["event": "paired", "peer_fp": fingerprint])
+        }
+        reportedPaired = now
+    }
+
     private func answer(_ prompt: Prompt) async {
         switch prompt {
-        case let .offer(_, transferId, peer, code, _, fileCount, _, _):
+        case let .offer(_, transferId, peer, code, pairRequest, _, _, fileCount, _, _):
             var accept = false
             if let rule = receiveRule {
-                accept = peer.fingerprint == rule.fingerprint && (!rule.paired || peer.trusted)
+                // A pair request is answered "pair and accept" for the
+                // expected device only; it is never trusted yet.
+                accept = peer.fingerprint == rule.fingerprint && (pairRequest || !rule.paired || peer.trusted)
             }
             emit([
                 "event": "offer", "peer_fp": peer.fingerprint, "trusted": peer.trusted, "code": code ?? "",
-                "files": Int(fileCount), "accepted": accept,
+                "files": Int(fileCount), "accepted": accept, "pair_request": pairRequest,
             ])
             // Kept even before its card exists (a nil value is "not seen yet").
             incoming.updateValue(
                 model.active.first { $0.direction == .incoming && $0.transferId == transferId }, forKey: transferId)
-            await model.answer(prompt, yes: accept)
+            if pairRequest && accept {
+                await model.pairAndAccept(prompt)
+            } else {
+                await model.answer(prompt, yes: accept)
+            }
         case let .code(_, _, peer, code, purpose, _):
             let expected: String?
             switch purpose {
             case .pairing: expected = pairFingerprint
-            case .unverifiedReceiver: expected = sendFingerprint
+            case .unverifiedReceiver, .pairAndSend: expected = sendFingerprint
             }
             emit(["event": "code", "code": code, "peer_fp": peer.fingerprint])
             await model.answer(prompt, yes: expected != nil && peer.fingerprint == expected)

@@ -35,6 +35,7 @@ public struct SettingsStore {
     private enum Key {
         static let visibility = "visibility"
         static let autoAccept = "autoAcceptPaired"
+        static let pairRequests = "pairRequests"
         static let onboarded = "onboarded"
         static let appearance = "appearance"
     }
@@ -57,6 +58,13 @@ public struct SettingsStore {
     public var autoAcceptPaired: Bool {
         get { defaults.bool(forKey: Key.autoAccept) }
         nonmutating set { defaults.set(newValue, forKey: Key.autoAccept) }
+    }
+
+    /// Whether devices that are not paired may ask to pair and send
+    /// (ADR-0015). On by default: an unset key reads as on.
+    public var pairRequests: Bool {
+        get { defaults.object(forKey: Key.pairRequests) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Key.pairRequests) }
     }
 
     public var onboarded: Bool {

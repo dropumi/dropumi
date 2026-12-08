@@ -259,6 +259,97 @@ final class UIStateTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Unverified device"].exists)
     }
 
+    // MARK: Send results and history filters (apps spec 2)
+
+    @MainActor
+    func testSendSuccessShowsAToastThatOpensTransfers() throws {
+        let app = launch("toast-success")
+        let toast = app.otherElements["toast"]
+        XCTAssertTrue(app.staticTexts["Sent to “Studio Mac”"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 file sent and checked."].exists)
+        try audit(app)
+        app.buttons["toast.view"].tap()
+        XCTAssertTrue(app.staticTexts["History"].waitForExistence(timeout: 10), "Transfers is shown")
+        XCTAssertFalse(toast.exists, "View dismisses the toast")
+    }
+
+    @MainActor
+    func testDeclinedSendShowsAFailureToast() throws {
+        let app = launch("toast-failure")
+        XCTAssertTrue(app.staticTexts["Declined by “Studio Mac”"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Nothing was sent."].exists)
+        XCTAssertTrue(app.buttons["toast.dismiss"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testHistoryIsGroupedByDayAndFilters() throws {
+        let app = launch("transfers-history")
+        XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Yesterday"].exists)
+        XCTAssertTrue(app.staticTexts["IMG_2041.heic"].exists)
+        try audit(app)
+        app.buttons["Today"].tap()
+        XCTAssertTrue(app.staticTexts["Lease-draft.pdf"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["IMG_2041.heic"].exists, "yesterday's transfer is filtered out")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        // The system search field takes keyboard focus a moment after the tap;
+        // typing before the keyboard is up fails ("no keyboard focus").
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        search.typeText("zzz")
+        XCTAssertTrue(app.staticTexts["No transfers match"].waitForExistence(timeout: 5))
+        app.buttons["transfers.clearFilters"].tap()
+        XCTAssertTrue(app.staticTexts["IMG_2041.heic"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Pair and send (ADR-0015)
+
+    @MainActor
+    func testPairRequestShowsTheClaimTheCodeAndPairAndAccept() throws {
+        let app = launch("pair-request")
+        XCTAssertTrue(app.staticTexts["Pair and receive?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["claims “Maya's iPhone”"].exists)
+        XCTAssertEqual(app.staticTexts["code.digits"].label, "Verification code: 1 2 3, 4 5 6")
+        XCTAssertTrue(app.buttons["offer.pairAccept"].exists)
+        XCTAssertTrue(app.buttons["offer.decline"].exists)
+        XCTAssertFalse(app.buttons["offer.accept"].exists)
+        XCTAssertFalse(app.buttons["offer.acceptOnce"].exists, "Paired only: no accept once")
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairRequestInEveryoneModeAlsoOffersAcceptOnce() throws {
+        let app = launch("pair-request-once")
+        XCTAssertTrue(app.buttons["offer.pairAccept"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["offer.acceptOnce"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairAndSendCodeSaysBothDevicesPair() throws {
+        let app = launch("code-pair-and-send")
+        XCTAssertTrue(app.staticTexts["Pair and send?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["code.match"].exists)
+        XCTAssertTrue(app.buttons["code.mismatch"].exists)
+        try audit(app)
+    }
+
+    @MainActor
+    func testPairingByPairAndSendShowsABanner() {
+        let app = launch("paired-by-send")
+        XCTAssertTrue(app.staticTexts["Paired with “Maya's iPhone”"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testPairRequestsAreOnByDefaultInSettings() {
+        let app = launch("paired-devices")
+        let toggle = app.switches["settings.pairRequests"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
     @MainActor
     func testPairedOfferShowsAliasWithoutCode() {
         let app = launch("offer-paired")
@@ -278,7 +369,7 @@ final class UIStateTests: XCTestCase {
     @MainActor
     func testTransfersShowProgressAndHistory() throws {
         let app = launch("transfers")
-        XCTAssertTrue(app.staticTexts["Earlier"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["History"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["IMG_2041.heic"].exists)
         XCTAssertTrue(app.otherElements["transfer.card"].exists || app.buttons["transfer.cancel"].exists)
         try audit(app)

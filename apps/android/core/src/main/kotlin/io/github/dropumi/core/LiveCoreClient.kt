@@ -93,16 +93,22 @@ class LiveCoreClient(
     override fun stopReceiving() = node.stopReceiving()
     override fun setReceivePolicy(policy: ReceivePolicy, accept: AcceptMode): ReceiverInfo =
         node.setReceivePolicy(policy, accept)
+    override fun setPairRequests(on: Boolean): ReceiverInfo = node.setPairRequests(on)
     override fun cancelIncoming(transferId: String): Boolean = node.cancelIncoming(transferId)
 
     override fun answerOffer(promptId: ULong, accept: Boolean) = node.answerOffer(promptId, accept)
     override fun answerCode(promptId: ULong, confirmed: Boolean) = node.answerSas(promptId, confirmed)
+    override fun pairAndAccept(promptId: ULong) = node.pairAndAccept(promptId)
     override fun pendingPrompts(): List<Prompt> = node.pendingPrompts()
     override fun offerFiles(promptId: ULong, offset: UInt, limit: UInt): List<OfferedFile> =
         node.offerFiles(promptId, offset, limit)
 
-    override fun send(target: SendTarget, items: List<SendItem>, allowUnverified: Boolean): CoreOperation =
-        LiveOperation(node.send(target, items, SendOptions(allowUnverified)))
+    override fun send(
+        target: SendTarget,
+        items: List<SendItem>,
+        allowUnverified: Boolean,
+        pair: Boolean,
+    ): CoreOperation = LiveOperation(node.send(target, items, SendOptions(allowUnverified, pair)))
     override fun pair(target: SendTarget): CoreOperation = LiveOperation(node.pairWith(target))
     override fun openPairingWindow(minutes: UInt): CoreOperation = LiveOperation(node.openPairingWindow(minutes))
 

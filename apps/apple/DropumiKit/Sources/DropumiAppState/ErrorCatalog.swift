@@ -34,12 +34,16 @@ public enum ErrorCatalog {
                              isSecurity: false)
         case .notAuthorized:
             return ErrorText(title: String(localized: "Only paired devices"),
-                             message: String(localized: "The other device only accepts files from devices it has paired with."),
+                             message: String(localized: "The other device only accepts files from devices it has paired with. Open Pair a device on both devices."),
                              isSecurity: false)
         case .pairingRejected:
             // Both devices get this code, whoever said no, so it blames no one.
             return ErrorText(title: String(localized: "Pairing not confirmed"),
                              message: String(localized: "The code was not confirmed on both devices. Nothing was saved."),
+                             isSecurity: false)
+        case .pairRequestUnsupported:
+            return ErrorText(title: String(localized: "Update Dropumi on the other device"),
+                             message: String(localized: "That device runs an older Dropumi that can't pair while sending. Open Pair a device on both devices instead."),
                              isSecurity: false)
         case .sasRejected:
             return ErrorText(title: String(localized: "Codes did not match"),
@@ -112,7 +116,25 @@ public enum ErrorCatalog {
                 ? String(localized: "Cancelled by you")
                 : String(localized: "Cancelled by the other device")
         case .failed:
-            return text(for: result.error ?? .internal).title
+            let title = text(for: result.error ?? .internal).title
+            guard direction == .outgoing, let tried = triedLine(result) else { return title }
+            return "\(title). \(tried)"
+        }
+    }
+
+    /// For a send that ran out of time: the addresses it tried (`TransferResult.attempts`).
+    /// Kept in this device's own history only, so a "No answer" can be explained later.
+    static func triedLine(_ result: TransferResult) -> String? {
+        guard result.error == .timeout, !result.attempts.isEmpty else { return nil }
+        switch result.timeoutPhase {
+        case .connect?:
+            let list = ListFormatter.localizedString(byJoining: result.attempts.map(\.addr))
+            return String(localized: "Tried \(list): no reply.")
+        case .preAuth?, .handshake?:
+            let reached = result.attempts.last(where: { $0.outcome == .connected }) ?? result.attempts[result.attempts.count - 1]
+            return String(localized: "Reached \(reached.addr), but it did not answer in time.")
+        default:
+            return nil
         }
     }
 

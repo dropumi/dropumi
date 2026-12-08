@@ -8,10 +8,12 @@ package io.github.dropumi.appstate
 
 import io.github.dropumi.core.files.DocumentException
 import io.github.dropumi.ffi.CancelledBy
+import io.github.dropumi.ffi.DialOutcome
 import io.github.dropumi.ffi.Direction
 import io.github.dropumi.ffi.DropumiException
 import io.github.dropumi.ffi.ErrorCode
 import io.github.dropumi.ffi.RejectCause
+import io.github.dropumi.ffi.TimeoutPhase
 import io.github.dropumi.ffi.TransferResult
 import io.github.dropumi.ffi.TransferStatus
 
@@ -46,7 +48,14 @@ object ErrorCatalog {
         )
         ErrorCode.NOT_AUTHORIZED -> ErrorText(
             "Only paired devices",
-            "The other device only accepts files from devices it has paired with.",
+            "The other device only accepts files from devices it has paired with. " +
+                "Open Pair a device on both devices.",
+            false,
+        )
+        ErrorCode.PAIR_REQUEST_UNSUPPORTED -> ErrorText(
+            "Update Dropumi on the other device",
+            "That device runs an older Dropumi that can't pair while sending. " +
+                "Open Pair a device on both devices instead.",
             false,
         )
         // Both devices get this code, whoever said no, so it blames no one.
@@ -130,7 +139,32 @@ object ErrorCatalog {
         }
         TransferStatus.CANCELLED ->
             if (result.cancelledBy == CancelledBy.LOCAL) "Cancelled by you" else "Cancelled by the other device"
-        TransferStatus.FAILED -> text(result.error ?: ErrorCode.INTERNAL).title
+        TransferStatus.FAILED -> {
+            val title = text(result.error ?: ErrorCode.INTERNAL).title
+            val tried = if (direction == Direction.OUTGOING) triedLine(result) else null
+            if (tried == null) title else "$title. $tried"
+        }
+    }
+
+    /**
+     * For a send that ran out of time: the addresses it tried ([TransferResult.attempts]).
+     * Kept in this device's own history only, so a "No answer" can be explained later.
+     */
+    fun triedLine(result: TransferResult): String? {
+        if (result.error != ErrorCode.TIMEOUT || result.attempts.isEmpty()) return null
+        return when (result.timeoutPhase) {
+            TimeoutPhase.CONNECT -> "Tried ${joined(result.attempts.map { it.addr })}: no reply."
+            TimeoutPhase.PRE_AUTH, TimeoutPhase.HANDSHAKE -> {
+                val reached = result.attempts.lastOrNull { it.outcome == DialOutcome.CONNECTED } ?: result.attempts.last()
+                "Reached ${reached.addr}, but it did not answer in time."
+            }
+            else -> null
+        }
+    }
+
+    private fun joined(items: List<String>): String = when (items.size) {
+        1 -> items[0]
+        else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
     }
 
     /** A short message for an error thrown by a node call (or anything else). */

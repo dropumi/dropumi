@@ -22,6 +22,7 @@ This directory records the significant architecture, security, protocol and gove
 | [0012](0012-apple-apps.md) | Apple apps (iPhone, iPad, Mac) in SwiftUI | Accepted | `apps/apple/`, `scripts/apple/`, `crates/cli/tests/e2e/interop/apple.rs` |
 | [0013](0013-android-app.md) | Android app (phone and tablet) in Kotlin and Jetpack Compose | Proposed | `apps/android/`, `scripts/android/`, `crates/cli/tests/e2e/interop/android.rs` (milestone 2c-1, the foreground app; receiver mode, 2c-2, not implemented) |
 | [0014](0014-interim-key-storage-on-app-platforms.md) | Interim key storage on the app platforms | Accepted | `crates/ffi/src/node.rs` (configuration directory from the app); platform settings in the apps |
+| [0015](0015-pair-and-send.md) | Pair and send: a send to a device that is not paired pairs it in the same session | Proposed | `crates/protocol/src/session/`, `crates/domain/src/policy.rs`, `crates/application/src/usecases/{send,receive,admission}.rs`, `crates/cli/` (`send --pair`, `receive --pair-requests`), `crates/ffi/` |
 
 ADR-0001 to ADR-0010 are dated 2026-10-13; ADR-0009 was accepted, and ADR-0011 and ADR-0014 were written, on 2026-10-14 (milestone 2). ADR-0012 (Apple apps) was written on 2026-10-15 and supersedes ADR-0008. ADR-0013 (Android app) was proposed on 2026-10-15 for milestone 2c and updated on 2026-10-16 with the 2c-1 implementation and the spike results; it stays Proposed until the maintainers review it.
 

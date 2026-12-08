@@ -32,6 +32,7 @@ fn advertised_receiver(n: &TestNode, policy: ReceivePolicy) -> (u16, String) {
             accept: AcceptMode::AutoTrusted,
             port: Some(0),
             advertise: true,
+            pair_requests: false,
         })
         .unwrap();
     (info.port, info.instance.expect("advertising"))
@@ -80,7 +81,10 @@ fn send_file(a: &TestNode, instance: &str, allow_unverified: bool) {
             vec![SendItem::Path {
                 path: file.to_string_lossy().into_owned(),
             }],
-            SendOptions { allow_unverified },
+            SendOptions {
+                allow_unverified,
+                pair: false,
+            },
         )
         .unwrap();
 }
@@ -166,6 +170,7 @@ fn copied_fp_hint_does_not_redirect_send() {
             accept: AcceptMode::AutoTrusted,
             port: Some(0),
             advertise: false,
+            pair_requests: false,
         })
         .unwrap()
         .port;
@@ -244,6 +249,160 @@ fn own_advertisement_not_listed() {
     assert!(!listed.contains(&own));
 }
 
+/// A device that was killed sends no goodbye, so a newer stale record of it
+/// can stay cached with a port that is closed now (seen on a Galaxy: the
+/// Mac listed twice, and the newer row dialled a dead port). The device is
+/// listed once, and a send to that row reaches the device's live record.
+#[test]
+fn nearby_send_falls_back_to_the_devices_live_record() {
+    let lan = Lan::new();
+    let adapter = lan.adapter();
+    let mut a = on_lan(&lan);
+    let b = node_with(Setup {
+        discovery: Some(Arc::clone(&adapter)),
+        ..Setup::default()
+    });
+    pair_manually(&a, &b);
+    let (_, live) = advertised_receiver(&b, ReceivePolicy::TrustedOnly);
+    // The same device's record from an earlier launch: same name and hint, a closed port.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut stale: ServiceAd = adapter.advertised.lock().unwrap()[0].clone();
+    stale.instance = "dropumi-5ta1e000".into();
+    stale.port = closed;
+    a.node.start_discovery().unwrap();
+    found(&mut a, &live);
+    lan.publish(stale);
+    found(&mut a, "dropumi-5ta1e000");
+    let listed: Vec<String> = a
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(
+        listed,
+        vec!["dropumi-5ta1e000".to_owned()],
+        "one row for the device: its newest record"
+    );
+    send_file(&a, "dropumi-5ta1e000", false);
+    let r = finished(&mut a);
+    assert_eq!(r.status, TransferStatus::Completed);
+    // The result says what was tried: the stale record's closed port first.
+    let tried: Vec<(String, dropumi_ffi::DialOutcome)> = r
+        .attempts
+        .iter()
+        .map(|t| (t.addr.clone(), t.outcome))
+        .collect();
+    assert_eq!(
+        tried.first().map(|t| t.1),
+        Some(dropumi_ffi::DialOutcome::Refused)
+    );
+    assert_eq!(
+        tried.first().map(|t| t.0.clone()),
+        Some(format!("127.0.0.1:{closed}"))
+    );
+    assert_eq!(
+        tried.last().map(|t| t.1),
+        Some(dropumi_ffi::DialOutcome::Connected)
+    );
+}
+
+/// A record of this device's own withdrawn advertisement can still arrive
+/// late (Android NSD reports it until the goodbye lands). It must never be
+/// listed as a nearby device (seen on a Galaxy after pairing restarted the
+/// receiver).
+#[test]
+fn withdrawn_own_instance_is_never_listed() {
+    let lan = Lan::new();
+    let adapter = lan.adapter();
+    let mut b = node_with(Setup {
+        discovery: Some(Arc::clone(&adapter)),
+        ..Setup::default()
+    });
+    let (_, old) = advertised_receiver(&b, ReceivePolicy::TrustedOnly);
+    b.node.start_discovery().unwrap();
+    let ad: ServiceAd = adapter.advertised.lock().unwrap()[0].clone();
+    b.node.stop_accepting();
+    // Withdrawal runs on its own thread: poll (20 ms, bounded).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !adapter.withdrawn.lock().unwrap().contains(&old) {
+        assert!(Instant::now() < deadline, "advertisement not withdrawn");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The platform reports the old record again, after the withdrawal.
+    lan.publish(ad);
+    // A real peer arriving afterwards proves the late record was processed.
+    let other = on_lan(&lan);
+    let (_, theirs) = advertised_receiver(&other, ReceivePolicy::TrustedOnly);
+    found(&mut b, &theirs);
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec![theirs]);
+}
+
+/// A record of this device as an earlier process advertised it: our hint, a
+/// name this process never used.
+fn earlier_record(instance: &str, hint: &str) -> ServiceAd {
+    ServiceAd {
+        service_type: "_dropumi._tcp".into(),
+        instance: instance.into(),
+        port: 47321,
+        txt: txt(&[("v", "1"), ("n", "Maya's phone"), ("fp", hint)]),
+    }
+}
+
+/// An app that was killed sent no goodbye; after a restart the platform can
+/// still report its old record (seen on a Galaxy). This device never lists
+/// itself.
+#[test]
+fn own_record_from_an_earlier_process_is_not_listed() {
+    let lan = Lan::new();
+    let mut b = on_lan(&lan);
+    b.node.start_discovery().unwrap();
+    let hint = b.node.identity().unwrap().fingerprint_hint;
+    lan.publish(earlier_record("dropumi-0f3a9f6a", &hint));
+    let other = on_lan(&lan);
+    let (_, theirs) = advertised_receiver(&other, ReceivePolicy::TrustedOnly);
+    found(&mut b, &theirs);
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec![theirs]);
+}
+
+/// After a reset the hint changes: records with the old hint are another key
+/// now and are listed; records with the new hint are this device.
+#[test]
+fn reset_identity_changes_the_own_hint() {
+    let lan = Lan::new();
+    let mut b = on_lan(&lan);
+    b.node.start_discovery().unwrap();
+    let old = b.node.identity().unwrap().fingerprint_hint;
+    let new = b.node.reset_identity().unwrap().fingerprint_hint;
+    assert_ne!(old, new);
+    lan.publish(earlier_record("dropumi-00000002", &new));
+    lan.publish(earlier_record("dropumi-00000001", &old));
+    found(&mut b, "dropumi-00000001");
+    let listed: Vec<String> = b
+        .node
+        .nearby_peers()
+        .into_iter()
+        .map(|p| p.instance)
+        .collect();
+    assert_eq!(listed, vec!["dropumi-00000001".to_owned()]);
+}
+
 #[test]
 fn discovery_unavailable_without_adapter() {
     let a = node();
@@ -260,7 +419,8 @@ fn discovery_unavailable_without_adapter() {
                 path: "/tmp/x".into()
             }],
             SendOptions {
-                allow_unverified: false
+                allow_unverified: false,
+                pair: false,
             },
         ),
         Err(dropumi_ffi::DropumiError::NotFound { .. })

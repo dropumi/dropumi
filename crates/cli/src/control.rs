@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! `--control-stdin`: NDJSON commands on stdin.
 //!
-//! `{"cmd":"accept"}`, `{"cmd":"reject"}`, `{"cmd":"confirm"}`,
-//! `{"cmd":"deny"}`, `{"cmd":"cancel"}`, `{"cmd":"quit"}`. `accept` and
-//! `reject` may name the offer with `"transfer_id"` (the hex id of the
-//! `offer_received` event).
+//! `{"cmd":"accept"}`, `{"cmd":"pair"}`, `{"cmd":"reject"}`,
+//! `{"cmd":"confirm"}`, `{"cmd":"deny"}`, `{"cmd":"cancel"}`,
+//! `{"cmd":"quit"}`. `accept`, `pair` and `reject` may name the offer with
+//! `"transfer_id"` (the hex id of the `offer_received` event). `pair`
+//! answers a pair request (`"pair_request": true`) with "pair and accept";
+//! on any other offer it is an `accept`. `accept` on a pair request accepts
+//! once, without pairing, where the receiver allows that.
 //!
 //! A decision only answers a prompt that is waiting when the decision
 //! arrives; decisions are never queued for a later prompt. Without a
@@ -26,6 +29,8 @@ use crate::output::Output;
 pub enum ControlCmd {
     /// Accept the pending offer.
     Accept,
+    /// Pair with the sender and accept the pending pair request.
+    Pair,
     /// Reject the pending offer.
     Reject,
     /// Confirm the shown verification code.
@@ -53,6 +58,7 @@ pub fn parse(line: &str) -> Option<Control> {
     let v: Value = serde_json::from_str(line.trim()).ok()?;
     let cmd = match v.get("cmd")?.as_str()? {
         "accept" => ControlCmd::Accept,
+        "pair" => ControlCmd::Pair,
         "reject" => ControlCmd::Reject,
         "confirm" => ControlCmd::Confirm,
         "deny" => ControlCmd::Deny,
@@ -65,6 +71,17 @@ pub fn parse(line: &str) -> Option<Control> {
         Some(id) => Some(id.as_str()?.to_owned()),
     };
     Some(Control { cmd, transfer_id })
+}
+
+/// An answer to a pending prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// Accept, or confirm the code.
+    Yes,
+    /// Reject, or deny the code.
+    No,
+    /// Pair and accept (offers only).
+    Pair,
 }
 
 /// What a pending prompt asks for.
@@ -80,7 +97,7 @@ enum Ask {
 struct Pending {
     key: u64,
     ask: Ask,
-    answer: oneshot::Sender<bool>,
+    answer: oneshot::Sender<Reply>,
 }
 
 #[derive(Debug, Default)]
@@ -115,23 +132,23 @@ impl Prompts {
     /// yields. On the CLI's current-thread runtime that is before the event
     /// printer can show the offer, so an answer to the printed
     /// `offer_received` event always finds the prompt.
-    pub async fn offer(&self, transfer_id: String) -> bool {
+    pub async fn offer(&self, transfer_id: String) -> Reply {
         self.wait(Ask::Offer(transfer_id)).await
     }
 
     /// Waits for a decision on a verification code (`true` = confirm).
     pub async fn sas(&self) -> bool {
-        self.wait(Ask::Sas).await
+        self.wait(Ask::Sas).await == Reply::Yes
     }
 
-    async fn wait(&self, ask: Ask) -> bool {
+    async fn wait(&self, ask: Ask) -> Reply {
         let Some((_registration, answer)) = self.register(ask) else {
-            return false;
+            return Reply::No;
         };
-        answer.await.unwrap_or(false)
+        answer.await.unwrap_or(Reply::No)
     }
 
-    fn register(&self, ask: Ask) -> Option<(Registration, oneshot::Receiver<bool>)> {
+    fn register(&self, ask: Ask) -> Option<(Registration, oneshot::Receiver<Reply>)> {
         let (tx, rx) = oneshot::channel();
         let mut r = self.0.lock().ok()?;
         let key = r.next_key;
@@ -152,7 +169,7 @@ impl Prompts {
 
     /// Answers the pending offer named by `transfer_id`, or the only
     /// pending offer. Returns why the decision was dropped.
-    fn answer_offer(&self, transfer_id: Option<&str>, yes: bool) -> Result<(), &'static str> {
+    fn answer_offer(&self, transfer_id: Option<&str>, yes: Reply) -> Result<(), &'static str> {
         self.answer(
             |ask| match (ask, transfer_id) {
                 (Ask::Offer(id), Some(want)) => id.eq_ignore_ascii_case(want),
@@ -170,7 +187,8 @@ impl Prompts {
 
     /// Answers the pending verification code.
     fn answer_sas(&self, yes: bool) -> Result<(), &'static str> {
-        self.answer(|ask| *ask == Ask::Sas, yes)
+        let reply = if yes { Reply::Yes } else { Reply::No };
+        self.answer(|ask| *ask == Ask::Sas, reply)
             .map_err(|found| match found {
                 0 => "no verification code is waiting for confirmation: command ignored",
                 _ => "several verification codes are waiting: command ignored",
@@ -179,7 +197,7 @@ impl Prompts {
 
     /// Delivers `yes` to the single prompt matching `pred`; otherwise
     /// returns how many matched.
-    fn answer(&self, pred: impl Fn(&Ask) -> bool, yes: bool) -> Result<(), usize> {
+    fn answer(&self, pred: impl Fn(&Ask) -> bool, yes: Reply) -> Result<(), usize> {
         let Ok(mut r) = self.0.lock() else {
             return Err(0);
         };
@@ -239,8 +257,9 @@ pub fn start(out: Arc<Output>, actions: ControlActions) -> Prompts {
             };
             let id = c.transfer_id.as_deref();
             let routed = match c.cmd {
-                ControlCmd::Accept => router.answer_offer(id, true),
-                ControlCmd::Reject => router.answer_offer(id, false),
+                ControlCmd::Accept => router.answer_offer(id, Reply::Yes),
+                ControlCmd::Pair => router.answer_offer(id, Reply::Pair),
+                ControlCmd::Reject => router.answer_offer(id, Reply::No),
                 ControlCmd::Confirm => router.answer_sas(true),
                 ControlCmd::Deny => router.answer_sas(false),
                 ControlCmd::Cancel => {
@@ -281,6 +300,10 @@ mod tests {
             Some(ControlCmd::Quit)
         );
         assert_eq!(parse(r#"{"cmd":"accept","transfer_id":7}"#), None);
+        assert_eq!(
+            parse(r#"{"cmd":"pair"}"#).map(|c| c.cmd),
+            Some(ControlCmd::Pair)
+        );
         assert_eq!(parse(r#"{"cmd":"explode"}"#), None);
         assert_eq!(parse("not json"), None);
     }
@@ -288,8 +311,8 @@ mod tests {
     #[test]
     fn decision_without_a_prompt_is_never_queued() {
         let prompts = Prompts::default();
-        assert!(prompts.answer_offer(None, true).is_err());
-        assert!(prompts.answer_offer(Some("aa"), true).is_err());
+        assert!(prompts.answer_offer(None, Reply::Yes).is_err());
+        assert!(prompts.answer_offer(Some("aa"), Reply::Yes).is_err());
         let (_reg, mut rx) = prompts.register(Ask::Offer("aa".into())).unwrap();
         assert!(rx.try_recv().is_err(), "the earlier accept must not apply");
     }
@@ -299,13 +322,13 @@ mod tests {
         let prompts = Prompts::default();
         let (_a, mut rx_a) = prompts.register(Ask::Offer("aa".into())).unwrap();
         let (_b, mut rx_b) = prompts.register(Ask::Offer("bb".into())).unwrap();
-        assert!(prompts.answer_offer(None, true).is_err(), "ambiguous");
-        assert!(prompts.answer_offer(Some("cc"), true).is_err());
-        assert!(prompts.answer_offer(Some("BB"), false).is_ok());
-        assert_eq!(rx_b.try_recv(), Ok(false));
+        assert!(prompts.answer_offer(None, Reply::Yes).is_err(), "ambiguous");
+        assert!(prompts.answer_offer(Some("cc"), Reply::Yes).is_err());
+        assert!(prompts.answer_offer(Some("BB"), Reply::No).is_ok());
+        assert_eq!(rx_b.try_recv(), Ok(Reply::No));
         assert!(rx_a.try_recv().is_err());
-        assert!(prompts.answer_offer(None, true).is_ok(), "one left");
-        assert_eq!(rx_a.try_recv(), Ok(true));
+        assert!(prompts.answer_offer(None, Reply::Yes).is_ok(), "one left");
+        assert_eq!(rx_a.try_recv(), Ok(Reply::Yes));
     }
 
     #[test]
@@ -314,17 +337,17 @@ mod tests {
         let (reg, rx) = prompts.register(Ask::Offer("aa".into())).unwrap();
         drop(reg);
         drop(rx);
-        assert!(prompts.answer_offer(Some("aa"), true).is_err());
-        assert!(prompts.answer_offer(None, true).is_err());
+        assert!(prompts.answer_offer(Some("aa"), Reply::Yes).is_err());
+        assert!(prompts.answer_offer(None, Reply::Yes).is_err());
     }
 
     #[test]
     fn offer_and_sas_decisions_do_not_mix() {
         let prompts = Prompts::default();
         let (_s, mut rx) = prompts.register(Ask::Sas).unwrap();
-        assert!(prompts.answer_offer(None, true).is_err());
+        assert!(prompts.answer_offer(None, Reply::Yes).is_err());
         assert!(prompts.answer_sas(true).is_ok());
-        assert_eq!(rx.try_recv(), Ok(true));
+        assert_eq!(rx.try_recv(), Ok(Reply::Yes));
         assert!(prompts.answer_sas(true).is_err(), "answered once");
     }
 }

@@ -61,6 +61,13 @@ class TestApplication : Application(), AppGraphHost {
     lateinit var services: ServiceStarter
         private set
 
+    /**
+     * The name the fake graph's model takes as the OS's device name. Null
+     * (none) after each reset; a test sets it before launching MainActivity.
+     */
+    @Volatile
+    var deviceNameSuggestion: String? = null
+
     /** The interop graph's folders (`dropumi_app interop` only). */
     lateinit var interopPaths: AppPaths
         private set
@@ -115,6 +122,8 @@ class TestApplication : Application(), AppGraphHost {
         scenario?.sharedItems?.let(pendingShare::put)
         val advertising = scenario?.advertising() ?: Advertising.CLOSED
         val addresses = scenario?.localAddresses.orEmpty()
+        deviceNameSuggestion = null
+        scenario?.history(System.currentTimeMillis())?.takeIf { it.isNotEmpty() }?.let { HistoryStore(paths.historyFile).save(it) }
         val loader = AppLoader(scope, Dispatchers.IO) {
             AppModel(
                 core,
@@ -127,6 +136,7 @@ class TestApplication : Application(), AppGraphHost {
                 documents = docs,
                 pendingShare = pendingShare,
                 services = starter,
+                deviceNameSuggestion = { deviceNameSuggestion },
             )
         }
         return AppGraph(

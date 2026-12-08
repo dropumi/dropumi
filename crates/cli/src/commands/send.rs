@@ -66,6 +66,7 @@ pub async fn run(args: SendArgs, ctx: &Ctx) -> u8 {
         paths: args.files,
         expect,
         allow_unverified: args.allow_unverified,
+        pair: args.pair,
         throttle_bps: args.throttle_bps,
         discover_timeout: Duration::from_millis(args.discover_timeout_ms),
         allow_loopback: args.timeouts.mdns_loopback,

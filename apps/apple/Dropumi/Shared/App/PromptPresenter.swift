@@ -15,10 +15,22 @@ import SwiftUI
 
 /// The prompt's content scrolls (large text never clips); its two buttons
 /// stay at the bottom, side by side, or stacked at accessibility sizes.
-private struct PromptLayout<Content: View, Buttons: View>: View {
+private struct PromptLayout<Content: View, Buttons: View, Footer: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ViewBuilder let content: Content
-    @ViewBuilder let buttons: Buttons
+    let content: Content
+    let buttons: Buttons
+    /// Below the buttons, outside the scrolling content, so it is always
+    /// visible.
+    let footer: Footer
+
+    init(
+        @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons,
+        @ViewBuilder footer: () -> Footer = { EmptyView() }
+    ) {
+        self.content = content()
+        self.buttons = buttons()
+        self.footer = footer()
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -33,10 +45,13 @@ private struct PromptLayout<Content: View, Buttons: View>: View {
             // Side by side at the default text sizes, stacked above them.
             let layout = typeSize > .large
                 ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-            layout { buttons }
-                .frame(maxWidth: 520)
-                .padding(.horizontal, DS.Metrics.screenPadding)
-                .padding(.bottom, DS.Metrics.screenPadding)
+            VStack(spacing: 4) {
+                layout { buttons }
+                footer
+            }
+            .frame(maxWidth: 520)
+            .padding(.horizontal, DS.Metrics.screenPadding)
+            .padding(.bottom, DS.Metrics.screenPadding)
         }
     }
 }
@@ -113,7 +128,7 @@ struct PromptScreen: View {
     private func secondsLeft(at date: Date) -> Int {
         let expires: UInt64
         switch prompt {
-        case let .offer(_, _, _, _, _, _, _, expiresAtMs): expires = expiresAtMs
+        case let .offer(_, _, _, _, _, _, _, _, _, expiresAtMs): expires = expiresAtMs
         case let .code(_, _, _, _, _, expiresAtMs): expires = expiresAtMs
         }
         let left = Double(expires) / 1000 - date.timeIntervalSince1970
@@ -123,11 +138,11 @@ struct PromptScreen: View {
     @ViewBuilder
     private func content(secondsLeft: Int) -> some View {
         switch prompt {
-        case let .offer(_, _, peer, code, files, fileCount, totalBytes, _):
+        case let .offer(_, _, peer, code, pairRequest, canAcceptOnce, files, fileCount, totalBytes, _):
             OfferContent(
-                peer: peer, code: code, files: files, fileCount: Int(fileCount), totalBytes: totalBytes,
-                onNavy: onNavy, secondsLeft: secondsLeft, armed: armed, answering: answering,
-                answer: answer)
+                peer: peer, code: code, pairRequest: pairRequest, canAcceptOnce: canAcceptOnce, files: files,
+                fileCount: Int(fileCount), totalBytes: totalBytes, onNavy: onNavy, secondsLeft: secondsLeft,
+                armed: armed, answering: answering, answer: answer, pairAndAccept: pairAndAccept)
         case let .code(_, _, peer, code, purpose, _):
             CodeContent(
                 peer: peer, code: code, purpose: purpose, onNavy: onNavy, secondsLeft: secondsLeft,
@@ -138,12 +153,20 @@ struct PromptScreen: View {
     private func answer(_ yes: Bool) {
         Task { await model.answer(prompt, yes: yes) }
     }
+
+    private func pairAndAccept() {
+        Task { await model.pairAndAccept(prompt) }
+    }
 }
 
 private struct OfferContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let peer: PeerInfo
     let code: String?
+    /// The sender asks to pair as well (ADR-0015).
+    let pairRequest: Bool
+    /// A pair request that may also be accepted once, without pairing.
+    let canAcceptOnce: Bool
     let files: [OfferedFile]
     let fileCount: Int
     let totalBytes: UInt64
@@ -152,22 +175,33 @@ private struct OfferContent: View {
     let armed: Bool
     let answering: Bool
     let answer: (Bool) -> Void
+    let pairAndAccept: () -> Void
 
     var body: some View {
         let label = PeerLabel(peer: peer)
         PromptLayout {
             VStack(spacing: 18) {
-                Text("Incoming files")
+                Text(pairRequest ? "Pair and receive?" : "Incoming files")
                     .font(DSFont.smallButton)
                     .foregroundStyle(onNavy ? DS.Receive.accent : DS.accentText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Capsule().fill(onNavy ? DS.Receive.card : DS.accentSoft))
+                #if os(macOS)
+                // The Mac's sheet has no room for both the avatar and a code
+                // with the file list: the code matters more.
+                if code == nil {
+                    DeviceAvatar(symbol: Icons.device, size: 72)
+                }
+                #else
                 DeviceAvatar(symbol: Icons.device, size: 72)
+                #endif
                 PeerIdentityView(
                     title: label.title, claim: label.claim, verified: label.verified,
                     fingerprint: label.verified ? nil : peer.fingerprintDisplay, onNavy: onNavy)
-                Text("wants to send you ^[\(fileCount) file](inflect: true)")
+                Text(pairRequest
+                     ? "wants to pair and send you ^[\(fileCount) file](inflect: true)"
+                     : "wants to send you ^[\(fileCount) file](inflect: true)")
                     .font(DSFont.body)
                     .foregroundStyle(secondary)
                 if let code {
@@ -176,7 +210,9 @@ private struct OfferContent: View {
                             .font(DSFont.meta)
                             .foregroundStyle(secondary)
                         SasCodeView(code, foreground: onNavy ? .white : DS.textPrimary)
-                        Text("Accept only if both screens show the same code.")
+                        Text(pairRequest
+                             ? "Pair only if both screens show the same code. Paired devices can send to each other without a code."
+                             : "Accept only if both screens show the same code.")
                             .font(DSFont.meta)
                             .foregroundStyle(secondary)
                     }
@@ -197,14 +233,33 @@ private struct OfferContent: View {
                 .keyboardShortcut(.cancelAction)
                 .disabled(answering)
                 .accessibilityIdentifier("offer.decline")
-            Button {
-                answer(true)
-            } label: {
-                Label("Accept", systemImage: "checkmark")
+            if pairRequest {
+                Button {
+                    pairAndAccept()
+                } label: {
+                    Label("Pair & accept", systemImage: Icons.pair)
+                }
+                .buttonStyle(PrimaryPillButtonStyle())
+                .disabled(answering || !armed || secondsLeft == 0)
+                .accessibilityIdentifier("offer.pairAccept")
+            } else {
+                Button {
+                    answer(true)
+                } label: {
+                    Label("Accept", systemImage: "checkmark")
+                }
+                .buttonStyle(PrimaryPillButtonStyle())
+                .disabled(answering || !armed || secondsLeft == 0)
+                .accessibilityIdentifier("offer.accept")
             }
-            .buttonStyle(PrimaryPillButtonStyle())
-            .disabled(answering || !armed || secondsLeft == 0)
-            .accessibilityIdentifier("offer.accept")
+        } footer: {
+            if pairRequest && canAcceptOnce {
+                // Secondary, so it is a link rather than a third pill.
+                Button("Accept once") { answer(true) }
+                    .buttonStyle(TextLinkButtonStyle())
+                    .disabled(answering || !armed || secondsLeft == 0)
+                    .accessibilityIdentifier("offer.acceptOnce")
+            }
         }
     }
 
@@ -244,7 +299,9 @@ private struct OfferContent: View {
             .frame(maxHeight: typeSize.isAccessibilitySize ? nil : 220)
             Rectangle().fill(onNavy ? DS.Receive.divider : DS.border).frame(height: 1)
             HStack {
-                Text("Total").font(DSFont.meta).foregroundStyle(secondary)
+                // Primary: secondary text on this card is borderline (4.7:1),
+                // and the macOS 27.2 accessibility audit rejects it.
+                Text("Total").font(DSFont.meta).foregroundStyle(onNavy ? .white : DS.textPrimary)
                 Spacer()
                 Text(Formatting.bytes(totalBytes))
                     .font(DSFont.rowTitle)
@@ -276,16 +333,14 @@ private struct CodeContent: View {
                     .foregroundStyle(onNavy ? DS.Receive.accent : DS.accent)
                     .accessibilityHidden(true)
                     .padding(.top, 40)
-                Text(purpose == .pairing ? "Pair with this device?" : "Check the code")
+                Text(Self.title(purpose))
                     .font(DSFont.sectionHeading)
                     .foregroundStyle(onNavy ? .white : DS.textPrimary)
                 PeerIdentityView(
                     title: label.title, claim: label.claim, verified: label.verified,
                     fingerprint: peer.fingerprintDisplay, onNavy: onNavy)
                 SasCodeView(code, foreground: onNavy ? .white : DS.textPrimary)
-                Text(purpose == .pairing
-                     ? "Check that the other device shows the same code. Only then tap Codes match."
-                     : "This device isn't paired. Check that its screen shows the same code before anything is sent.")
+                Text(message)
                     .font(DSFont.body)
                     .foregroundStyle(secondary)
                     .multilineTextAlignment(.center)
@@ -313,4 +368,23 @@ private struct CodeContent: View {
     }
 
     private var secondary: Color { onNavy ? DS.Receive.muted : DS.textSecondary }
+
+    private static func title(_ purpose: CodePurpose) -> LocalizedStringKey {
+        switch purpose {
+        case .pairing: "Pair with this device?"
+        case .pairAndSend: "Pair and send?"
+        case .unverifiedReceiver: "Check the code"
+        }
+    }
+
+    private var message: LocalizedStringKey {
+        switch purpose {
+        case .pairing:
+            "Check that the other device shows the same code. Only then tap Codes match."
+        case .pairAndSend:
+            "Check that “\(peer.claimedName)” shows the same code. If it does, both devices pair and your files are sent."
+        case .unverifiedReceiver:
+            "This device isn't paired. Check that its screen shows the same code before anything is sent."
+        }
+    }
 }

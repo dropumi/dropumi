@@ -2,10 +2,11 @@
 //
 // First launch (a port of the Apple app's OnboardingView): what Dropumi is,
 // this device's name, a word about the local network, and who may send.
-// Receiving starts only on Start. The name field is prefilled only with the
-// core's own random "Dropumi-XXXX", never a system, model, Bluetooth or
-// account name (ADR-0013 D3). Choosing Everyone asks for a confirmation in
-// the window first (plan §7.2 item 5).
+// Receiving starts only on Start. The name field starts with the name
+// Android gives this device (Settings' device name, else the model), or the
+// core's own "Dropumi-XXXX" when there is none (apps spec 2, section A); it
+// is saved only when the user continues. Choosing Everyone asks for a
+// confirmation in the window first (plan §7.2 item 5).
 package io.github.dropumi.ui.screens
 
 import androidx.compose.foundation.background
@@ -78,7 +79,7 @@ fun OnboardingScreen(state: AppState) {
     // on the app's scope and outlives a recreated screen, which must neither
     // miss the next page nor keep Continue disabled.
     val step = state.onboardingPage
-    // Starts empty and takes only the core's own name (never a system name).
+    // Starts empty, then takes the suggestion: the OS's name, else the identity's.
     var name by rememberSaveable { mutableStateOf("") }
     var choice by rememberSaveable { mutableStateOf(ReceiveVisibility.PAIRED_ONLY) }
     // Only for the last page, which this screen leaves once onboarding is done.
@@ -209,7 +210,7 @@ private fun DeviceNameStep(name: String, onName: (String) -> Unit) {
     Spacer(Modifier.height(24.dp))
     ScreenHeader("Name this device", "Nearby devices see this name when they look for devices.")
     DSTextField(name, onName, label = "Device name", modifier = Modifier.testTag("onboarding.name"))
-    Caption("Anyone on the same network can see it, so avoid your full name.")
+    Caption("Nearby devices see this name. You can change it any time.")
 }
 
 @Composable

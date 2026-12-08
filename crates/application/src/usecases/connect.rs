@@ -145,9 +145,16 @@ pub async fn dial<C: Connector>(
             }
             Err(e) => {
                 tracing::debug!(addr = %c.addr, error = %e, "candidate failed");
-                if !matches!(e, TransportError::Timeout) {
+                let timed_out = matches!(e, TransportError::Timeout);
+                if !timed_out {
                     all_timed_out = false;
                 }
+                events
+                    .emit(AppEvent::DialFailed {
+                        addr: c.addr,
+                        timed_out,
+                    })
+                    .await;
             }
         }
     }

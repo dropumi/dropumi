@@ -68,18 +68,20 @@ public final class LiveCoreClient: CoreClient, @unchecked Sendable {
     public func setReceivePolicy(_ policy: ReceivePolicy, accept: AcceptMode) throws -> ReceiverInfo {
         try node.setReceivePolicy(policy: policy, accept: accept)
     }
+    public func setPairRequests(_ on: Bool) throws -> ReceiverInfo { try node.setPairRequests(on: on) }
     public func cancelIncoming(_ transferId: String) -> Bool { node.cancelIncoming(transferId: transferId) }
 
     public func answerOffer(_ promptId: UInt64, accept: Bool) throws {
         try node.answerOffer(promptId: promptId, accept: accept)
     }
+    public func pairAndAccept(_ promptId: UInt64) throws { try node.pairAndAccept(promptId: promptId) }
     public func answerCode(_ promptId: UInt64, confirmed: Bool) throws {
         try node.answerSas(promptId: promptId, confirmed: confirmed)
     }
     public func pendingPrompts() -> [Prompt] { node.pendingPrompts() }
 
-    public func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool) throws -> CoreOperation {
-        try node.send(target: target, items: items, options: SendOptions(allowUnverified: allowUnverified))
+    public func send(_ target: SendTarget, items: [SendItem], allowUnverified: Bool, pair: Bool) throws -> CoreOperation {
+        try node.send(target: target, items: items, options: SendOptions(allowUnverified: allowUnverified, pair: pair))
     }
     public func pair(_ target: SendTarget) throws -> CoreOperation { try node.pairWith(target: target) }
     public func openPairingWindow(minutes: UInt32) throws -> CoreOperation {

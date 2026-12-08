@@ -140,6 +140,18 @@ fn retry_skips_dead_candidate() {
         order,
         vec![format!("127.0.0.1:{dead}"), format!("127.0.0.1:{port}")]
     );
+    // The dead candidate is reported as failed (refused, not a timeout).
+    let failed: Vec<(String, bool)> = tx
+        .all("dial_failed")
+        .iter()
+        .map(|e| {
+            (
+                e["addr"].as_str().unwrap().to_owned(),
+                e["timed_out"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(failed, vec![(format!("127.0.0.1:{dead}"), false)]);
     assert_eq!(rx.wait_exit(EXIT), 0);
 }
 

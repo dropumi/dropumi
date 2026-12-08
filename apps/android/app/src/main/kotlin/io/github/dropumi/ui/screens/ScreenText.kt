@@ -11,6 +11,7 @@ import io.github.dropumi.appstate.HistoryEntry
 import io.github.dropumi.appstate.PairingSession
 import io.github.dropumi.appstate.ReceiveVisibility
 import io.github.dropumi.appstate.TransferPhase
+import io.github.dropumi.appstate.TransferFilter
 import io.github.dropumi.appstate.TransferRecord
 import io.github.dropumi.core.discovery.AdvertiseState
 import io.github.dropumi.ffi.Direction
@@ -150,6 +151,39 @@ object ScreenText {
         HistoryEntry.Outcome.CANCELLED -> "Cancelled"
         HistoryEntry.Outcome.FAILED -> "Failed"
     }
+
+    /** Settings › This device: the one-tap name while the name is still the default. */
+    fun useDeviceName(name: String): String = "Use “$name”"
+
+    /** The direction menu chip: "All directions" while it is the default. */
+    fun directionChip(value: TransferFilter.DirectionFilter): String = when (value) {
+        TransferFilter.DirectionFilter.ALL -> "All directions"
+        else -> directionOption(value)
+    }
+
+    /** A direction menu item. */
+    fun directionOption(value: TransferFilter.DirectionFilter): String = when (value) {
+        TransferFilter.DirectionFilter.ALL -> "All"
+        TransferFilter.DirectionFilter.RECEIVED -> "Received"
+        TransferFilter.DirectionFilter.SENT -> "Sent"
+    }
+
+    /** The status menu chip: "All results" while it is the default. */
+    fun statusChip(value: TransferFilter.StatusFilter): String = when (value) {
+        TransferFilter.StatusFilter.ALL -> "All results"
+        else -> statusOption(value)
+    }
+
+    /** A status menu item. */
+    fun statusOption(value: TransferFilter.StatusFilter): String = when (value) {
+        TransferFilter.StatusFilter.ALL -> "All"
+        TransferFilter.StatusFilter.COMPLETED -> "Completed"
+        TransferFilter.StatusFilter.NOT_COMPLETED -> "Not completed"
+    }
+
+    /** The "Pick a date" chip: the picked day once there is one ("27 Oct"). */
+    fun pickDateChip(value: TransferFilter.DateFilter, locale: Locale = Locale.getDefault()): String =
+        if (value is TransferFilter.DateFilter.Day) TransferFilter.dayLabel(value.date, locale) else "Pick a date"
 
     /** A fingerprint in groups of four, and the same groups for TalkBack, read one group at a time. */
     fun spokenFingerprint(full: String): String = full.chunked(4).joinToString(", ") { it.toList().joinToString(" ") }
