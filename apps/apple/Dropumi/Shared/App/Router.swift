@@ -26,7 +26,15 @@ enum SettingsRoute: Hashable {
 /// Where the user is.
 @Observable
 final class Router {
-    var tab: AppTab = .nearby
+    var tab: AppTab = .nearby {
+        didSet {
+            #if os(macOS)
+            if tab != oldValue { freshStackIfStale(tab) }
+            #endif
+        }
+    }
+    /// Each tab's navigation stack; a new value replaces the stack (macOS).
+    var stackID: [AppTab: Int] = [:]
     var nearbyPath: [NearbyRoute] = []
     var settingsPath: [SettingsRoute] = []
     /// Set by ⌘O; the Send screen opens the file picker and clears it.
@@ -59,6 +67,26 @@ final class Router {
         tab = newTab
     }
 
+    /// macOS 27.2: a tab that comes back on screen shows its root screen,
+    /// while its path still lists the screens it had, and the next change to
+    /// that path crashes SwiftUI in NavigationColumnState.boundPathChange
+    /// (Pair a device on Nearby with pairing left open in Settings,
+    /// 2026-12-04). So a tab selected with a non-empty path gets a new stack
+    /// with an empty path, in the same change as the selection: what the
+    /// window shows, without changing the old stack's path.
+    private func freshStackIfStale(_ selected: AppTab) {
+        switch selected {
+        case .nearby where !nearbyPath.isEmpty:
+            stackID[.nearby, default: 0] += 1
+            nearbyPath = []
+        case .settings where !settingsPath.isEmpty:
+            stackID[.settings, default: 0] += 1
+            settingsPath = []
+        default:
+            break
+        }
+    }
+
     /// A tab's root screen appeared: apply its waiting path change.
     func tabAppeared(_ appeared: AppTab) {
         guard let change = pending.removeValue(forKey: appeared) else { return }
@@ -67,19 +95,29 @@ final class Router {
 
     /// Pair a device, on top of the current tab's screens, so Done goes back
     /// to where it was opened. Already open: back to it. Only one pairing
-    /// screen is ever alive: the other tab's goes.
+    /// screen is ever alive: the other tab's goes (dropOffScreen).
     func openPairing() {
         switch tab {
         case .nearby:
-            settingsPath = Self.cut(settingsPath, at: .pairing)
+            dropOffScreen(.settings) { [self] in settingsPath = Self.cut(settingsPath, at: .pairing) }
             nearbyPath = Self.cut(nearbyPath, after: .pairing) ?? nearbyPath + [.pairing]
         case .settings:
-            nearbyPath = Self.cut(nearbyPath, at: .pairing)
+            dropOffScreen(.nearby) { [self] in nearbyPath = Self.cut(nearbyPath, at: .pairing) }
             settingsPath = Self.cut(settingsPath, after: .pairing) ?? settingsPath + [.pairing]
         case .transfers:
-            nearbyPath = Self.cut(nearbyPath, at: .pairing)
+            dropOffScreen(.nearby) { [self] in nearbyPath = Self.cut(nearbyPath, at: .pairing) }
             switchTab(to: .settings) { [self] in settingsPath = [.pairing] }
         }
+    }
+
+    /// Drops screens from a tab that is not on screen. iOS changes its path
+    /// at once. macOS must not: changing a path off screen crashes SwiftUI
+    /// (freshStackIfStale), and that tab starts again from its root screen
+    /// with a new stack when it is selected, so its screens go then.
+    private func dropOffScreen(_ other: AppTab, _ change: () -> Void) {
+        #if !os(macOS)
+        change()
+        #endif
     }
 
     /// Pair by address, from the pairing screen of the current tab.

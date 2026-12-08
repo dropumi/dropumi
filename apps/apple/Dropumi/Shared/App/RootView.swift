@@ -83,6 +83,7 @@ struct MainView: View {
                             }
                         }
                 }
+                .id(router.stackID[.nearby, default: 0])
             }
             .accessibilityIdentifier("tab.nearby")
             Tab("Transfers", systemImage: Icons.transfers, value: AppTab.transfers) {
@@ -104,6 +105,7 @@ struct MainView: View {
                             }
                         }
                 }
+                .id(router.stackID[.settings, default: 0])
             }
             .accessibilityIdentifier("tab.settings")
         }
