@@ -1,0 +1,159 @@
+// Dropumi on Expo Exact (ADR-0017). The core runs in the native module
+// (modules/apple, modules/android); this file is only the UI.
+// Gate E1: this device's identity. Gate E2: the incoming-offer and code
+// prompt, with the consent rules of the native apps (threat model G34, R23):
+// no default button, Escape declines, Accept and "Codes match" are enabled
+// 600 ms after a prompt appears, and the prompt closes only when the core
+// closes it.
+
+routes nav
+  home "/"
+
+shape Identity
+  name: string
+  fingerprint: string
+
+shape Core
+  // "apple" or "android": which native module answers.
+  platform: string
+  // This device's Wi-Fi IPv4 address, where the module knows it (Apple), else "".
+  address: string
+  ready: bool
+  receiving: bool
+  port: number
+  everyoneUntil: number
+  promptId: string
+  promptKind: string
+  peer: string
+  claims: string
+  trusted: bool
+  code: string
+  files: number
+  bytes: number
+  firstFile: string
+  expiresAt: number
+
+shape Reply
+  ok: bool
+  error: string
+
+shape Time
+  epochAtZero: number
+  utcOffset: number
+
+shape Page
+  hasFocus: bool
+
+component App
+  resource identity = deviceIdentity() as shape Identity else empty()
+  resource core = coreState() as shape Core else empty()
+  resource time = exactTime() as shape Time
+  resource page = exactPage() as shape Page
+  mutation started as shape Reply refreshes core
+  mutation answered as shape Reply queue refreshes core
+  state armed = false
+  // The last answer the UI sent ("accept" or "decline"): what the tests check.
+  state lastAnswer = ""
+  state now = 0
+  derive hasPrompt = core.promptId != ""
+  // Android also re-arms after the window regains the focus (threat model
+  // G39, R23); Apple arms 600 ms after a prompt appears (G34).
+  derive refocusArms = core.platform == "android"
+  derive isCode = core.promptKind == "code"
+  derive clock = time.epochAtZero + now
+  derive left = hasPrompt ? max(0, floor((core.expiresAt - clock) / 1000)) : 0
+  derive who = core.peer != "" ? core.peer : "Unverified device"
+  // Screen readers: the code digit by digit in two groups (as the native
+  // apps say it), and the time left in whole minutes, not every second.
+  derive spokenCode = `Verification code: ${core.code.slice(0, 3).split("").join(" ")}, ${core.code.slice(3).split("").join(" ")}`
+  derive spokenLeft = left == 0 ? "Expired" : left >= 120 ? `About ${floor(left / 60)} minutes left` : left >= 60 ? "About a minute left" : "Less than a minute left"
+  derive problem = match answered { case some(r) => r.ok ? "" : r.error, case none => "" }
+
+  task boot mount
+    after(1, begin)
+  task tick mount
+    every(1000, step)
+  // A new prompt (or none): show or close the dialog, and disarm.
+  task present key=core.promptId
+    after(1, sync)
+  // 600 ms after a prompt appears, and on Android again after the window
+  // regains the focus (resume, another app's dialog closing), Accept and
+  // "Codes match" work (R23).
+  task arm key=`${core.promptId}:${page.hasFocus}`
+    after(600, armNow)
+  task disarm key=page.hasFocus
+    after(1, disarmNow)
+
+  action begin
+    send started = startReceiving()
+  action step
+    now = performanceNow()
+  action sync
+    armed = false
+    lastAnswer = ""
+    if hasPrompt
+      showModal("prompt")
+    else
+      close("prompt")
+  action armNow
+    armed = hasPrompt and (page.hasFocus or not refocusArms)
+  action disarmNow
+    if refocusArms
+      armed = false
+  action everyone
+    send started = letEveryoneSend()
+  action accept
+    if armed and left > 0
+      lastAnswer = "accept"
+      send answered = answer(core.promptId, core.promptKind, true)
+  action decline
+    if hasPrompt
+      lastAnswer = "decline"
+      send answered = answer(core.promptId, core.promptKind, false)
+  // The dialog closed: by Escape (macOS), Back (Android) or the system's
+  // cancel, a decline. When the app closes it because the core closed the
+  // prompt, there is no prompt left and nothing is answered. (In this Exact,
+  // Escape closes a modal dialog without its `cancel` event; `close` comes
+  // after any dismissal.)
+  action cancelled
+    if hasPrompt
+      lastAnswer = "decline"
+      send answered = answer(core.promptId, core.promptKind, false)
+
+  view
+    // `data-prompt`: while it is set, the Android module guards the window (R23).
+    main testId="root" width="100%" height="100%" data-prompt=core.promptId
+      column padding="24px" gap="12px"
+        text "Dropumi" role="heading" aria-level=1
+        if pending(identity)
+          progress aria-label="Opening the core"
+        if failed(identity)
+          text "The core did not open." testId="core.failed"
+        text identity.name testId="identity.name"
+        text identity.fingerprint testId="identity.fingerprint"
+        if core.receiving
+          text `Receiving on port ${core.port}` testId="receive.port"
+          if core.address != ""
+            text `Address ${core.address}` testId="receive.address"
+          text core.everyoneUntil > 0 ? "Everyone can send, with a code, for 10 minutes" : "Only paired devices can send" testId="receive.policy"
+          button press=everyone testId="receive.everyone"
+            text "Let everyone send for 10 minutes"
+      // A painted surface (design.md `surface`): Exact's Android host presents an
+      // authored dialog only when the app paints it.
+      dialog id="prompt" close=cancelled background-color="light-dark(#FFFFFF, #0F2238)" color="light-dark(#0B1F3A, #F2F7FA)" border-radius="16px" aria-label=(isCode ? "Compare the code" : "Incoming files") testId="prompt"
+        if hasPrompt
+          column padding="24px" gap="12px"
+            text isCode ? "Compare the code" : `${who} wants to send ${core.files == 1 ? core.firstFile : `${core.files} files`}` role="heading" aria-level=2 testId="prompt.title"
+            if core.claims != ""
+              text `claims “${core.claims}”` testId="prompt.claims"
+            if core.code != ""
+              text `Code ${core.code}` aria-label=spokenCode testId="prompt.code"
+              text "Check that the other device shows the same code." testId="prompt.compare"
+            text left > 0 ? `${left} s left` : "Expired" aria-label=spokenLeft testId="prompt.left"
+            if problem != ""
+              text problem testId="prompt.problem"
+            row gap="12px"
+              button press=decline testId="prompt.decline"
+                text isCode ? "They don't match" : "Decline" testId="prompt.decline.label"
+              button press=accept disabled=(not armed or left == 0) testId="prompt.accept"
+                text isCode ? "Codes match" : "Accept" testId="prompt.accept.label"
