@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **serde_json 1.0.157 for RUSTSEC-2026-0650 and RUSTSEC-2026-0649.** Parsing a `Value` from untrusted JSON could
+  overflow the stack, and deserializing a `RawValue` from a map skipped JSON validation. Dropumi reads no JSON from a
+  peer (the wire is CBOR); it reads JSON only from local configuration files and the CLI's own control input. No code
+  changed; the workspace tests pass unchanged.
 - **snow 0.10.3 for RUSTSEC-2026-0626** (GHSA-hxgq-9wwm-g797). Before 0.10.2, a handshake error in `snow` did not roll back
   its `CipherState`: an unauthenticated peer could cause a denial of service with tampered input, and a protocol that
   retries the handshake with chosen inputs could leak a sealed public key (XX is named).
