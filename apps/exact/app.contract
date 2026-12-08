@@ -63,6 +63,10 @@ component App
   derive clock = time.epochAtZero + now
   derive left = hasPrompt ? max(0, floor((core.expiresAt - clock) / 1000)) : 0
   derive who = core.peer != "" ? core.peer : "Unverified device"
+  // Screen readers: the code digit by digit in two groups (as the native
+  // apps say it), and the time left in whole minutes, not every second.
+  derive spokenCode = `Verification code: ${core.code.slice(0, 3).split("").join(" ")}, ${core.code.slice(3).split("").join(" ")}`
+  derive spokenLeft = left == 0 ? "Expired" : left >= 120 ? `About ${floor(left / 60)} minutes left` : left >= 60 ? "About a minute left" : "Less than a minute left"
   derive problem = match answered { case some(r) => r.ok ? "" : r.error, case none => "" }
 
   task boot mount
@@ -143,9 +147,9 @@ component App
             if core.claims != ""
               text `claims “${core.claims}”` testId="prompt.claims"
             if core.code != ""
-              text `Code ${core.code}` testId="prompt.code"
+              text `Code ${core.code}` aria-label=spokenCode testId="prompt.code"
               text "Check that the other device shows the same code." testId="prompt.compare"
-            text left > 0 ? `${left} s left` : "Expired" testId="prompt.left"
+            text left > 0 ? `${left} s left` : "Expired" aria-label=spokenLeft testId="prompt.left"
             if problem != ""
               text problem testId="prompt.problem"
             row gap="12px"
