@@ -1,0 +1,18 @@
+Exact: allow android.permission.HIDE_OVERLAY_WINDOWS (Android).
+
+Dropumi hides other apps' overlay windows while a consent prompt shows (Window.setHideOverlayWindows,
+API 31+; threat model R23), so an overlay cannot cover or imitate the prompt. That needs this normal
+install-time permission, which Exact's allow-list lacks. Offered upstream (ADR-0017).
+
+diff --git a/scripts/android-manifest.mjs b/scripts/android-manifest.mjs
+index f7830995..6cbf0e63 100644
+--- a/scripts/android-manifest.mjs
++++ b/scripts/android-manifest.mjs
+@@ -139,6 +139,7 @@ export const NORMAL_PERMISSIONS = new Set([
+   'android.permission.DETECT_SCREEN_CAPTURE',
+   'android.permission.FOREGROUND_SERVICE',
+   'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
++  'android.permission.HIDE_OVERLAY_WINDOWS',
+   'android.permission.MODIFY_AUDIO_SETTINGS',
+   'android.permission.RUN_USER_INITIATED_JOBS',
+ ]);

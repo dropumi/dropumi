@@ -83,7 +83,7 @@ private final class Core: @unchecked Sendable {
     }
 
     private static let empty: [String: Any] = [
-        "ready": false, "receiving": false, "port": 0, "everyoneUntil": 0.0,
+        "platform": "apple", "ready": false, "receiving": false, "port": 0, "everyoneUntil": 0.0,
         "promptId": "", "promptKind": "", "peer": "", "claims": "", "trusted": false, "code": "",
         "files": 0, "bytes": 0.0, "firstFile": "", "expiresAt": 0.0,
     ]

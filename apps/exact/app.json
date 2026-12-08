@@ -30,7 +30,8 @@
         }
       ],
       "permissions": [
-        "android.permission.ACCESS_NETWORK_STATE"
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.HIDE_OVERLAY_WINDOWS"
       ]
     }
   },
@@ -41,5 +42,8 @@
       "ios": "0",
       "android": "0"
     }
-  }
+  },
+  "data": [
+    "prompt"
+  ]
 }

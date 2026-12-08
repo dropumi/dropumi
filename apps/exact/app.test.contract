@@ -9,7 +9,7 @@ epoch 1800000000000
 answer source deviceIdentity with {"name": "Dropumi-TEST", "fingerprint": "AAAA-BBBB-CCCC-DDDD-EEEE-FFFF"}
 answer source startReceiving with {"ok": true, "error": ""}
 answer source answer with {"ok": true, "error": ""}
-answer source coreState with {"ready": true, "receiving": true, "port": 47321, "everyoneUntil": 1800000600000, "promptId": "7", "promptKind": "offer", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "123456", "files": 1, "bytes": 20, "firstFile": "notes.txt", "expiresAt": 1800000120000}
+answer source coreState with {"platform": "apple", "ready": true, "receiving": true, "port": 47321, "everyoneUntil": 1800000600000, "promptId": "7", "promptKind": "offer", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "123456", "files": 1, "bytes": 20, "firstFile": "notes.txt", "expiresAt": 1800000120000}
 
 test "an unverified offer shows the code and the claimed name"
   clock data
@@ -67,7 +67,7 @@ test "the prompt stays after an answer until the core closes it"
   expect tree missing "prompt.title"
 
 test "a code to compare shows Codes match, armed after 600 ms"
-  answer source coreState with {"ready": true, "receiving": true, "port": 47321, "everyoneUntil": 0, "promptId": "9", "promptKind": "code", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "654321", "files": 0, "bytes": 0, "firstFile": "", "expiresAt": 1800000120000}
+  answer source coreState with {"platform": "apple", "ready": true, "receiving": true, "port": 47321, "everyoneUntil": 0, "promptId": "9", "promptKind": "code", "peer": "", "claims": "Maya's iPhone", "trusted": false, "code": "654321", "files": 0, "bytes": 0, "firstFile": "", "expiresAt": 1800000120000}
   clock data
   expect text "prompt.title" == "Compare the code"
   expect text "prompt.accept.label" == "Codes match"

@@ -14,6 +14,8 @@ shape Identity
   fingerprint: string
 
 shape Core
+  // "apple" or "android": which native module answers.
+  platform: string
   ready: bool
   receiving: bool
   port: number
@@ -37,10 +39,14 @@ shape Time
   epochAtZero: number
   utcOffset: number
 
+shape Page
+  hasFocus: bool
+
 component App
   resource identity = deviceIdentity() as shape Identity else empty()
   resource core = coreState() as shape Core else empty()
   resource time = exactTime() as shape Time
+  resource page = exactPage() as shape Page
   mutation started as shape Reply refreshes core
   mutation answered as shape Reply queue refreshes core
   state armed = false
@@ -48,6 +54,9 @@ component App
   state lastAnswer = ""
   state now = 0
   derive hasPrompt = core.promptId != ""
+  // Android also re-arms after the window regains the focus (threat model
+  // G39, R23); Apple arms 600 ms after a prompt appears (G34).
+  derive refocusArms = core.platform == "android"
   derive isCode = core.promptKind == "code"
   derive clock = time.epochAtZero + now
   derive left = hasPrompt ? max(0, floor((core.expiresAt - clock) / 1000)) : 0
@@ -61,9 +70,13 @@ component App
   // A new prompt (or none): show or close the dialog, and disarm.
   task present key=core.promptId
     after(1, sync)
-  // 600 ms after a prompt appears, Accept and "Codes match" work.
-  task arm key=core.promptId
+  // 600 ms after a prompt appears, and on Android again after the window
+  // regains the focus (resume, another app's dialog closing), Accept and
+  // "Codes match" work (R23).
+  task arm key=`${core.promptId}:${page.hasFocus}`
     after(600, armNow)
+  task disarm key=page.hasFocus
+    after(1, disarmNow)
 
   action begin
     send started = startReceiving()
@@ -77,7 +90,10 @@ component App
     else
       close("prompt")
   action armNow
-    armed = hasPrompt
+    armed = hasPrompt and (page.hasFocus or not refocusArms)
+  action disarmNow
+    if refocusArms
+      armed = false
   action everyone
     send started = letEveryoneSend()
   action accept
@@ -99,7 +115,8 @@ component App
       send answered = answer(core.promptId, core.promptKind, false)
 
   view
-    main testId="root" width="100%" height="100%"
+    // `data-prompt`: while it is set, the Android module guards the window (R23).
+    main testId="root" width="100%" height="100%" data-prompt=core.promptId
       column padding="24px" gap="12px"
         text "Dropumi" role="heading" aria-level=1
         if pending(identity)
@@ -113,7 +130,9 @@ component App
           text core.everyoneUntil > 0 ? "Everyone can send, with a code, for 10 minutes" : "Only paired devices can send" testId="receive.policy"
           button press=everyone testId="receive.everyone"
             text "Let everyone send for 10 minutes"
-      dialog id="prompt" close=cancelled aria-label=(isCode ? "Compare the code" : "Incoming files") testId="prompt"
+      // A painted surface (design.md `surface`): Exact's Android host presents an
+      // authored dialog only when the app paints it.
+      dialog id="prompt" close=cancelled background-color="light-dark(#FFFFFF, #0F2238)" color="light-dark(#0B1F3A, #F2F7FA)" border-radius="16px" aria-label=(isCode ? "Compare the code" : "Incoming files") testId="prompt"
         if hasPrompt
           column padding="24px" gap="12px"
             text isCode ? "Compare the code" : `${who} wants to send ${core.files == 1 ? core.firstFile : `${core.files} files`}` role="heading" aria-level=2 testId="prompt.title"
