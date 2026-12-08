@@ -173,8 +173,12 @@ final class MacUIStateTests: XCTestCase {
     @MainActor
     /// The first element of any kind whose label contains `string` (a
     /// history row with a Finder button is one button on macOS).
+    /// The first element whose label, or on macOS whose value, contains
+    /// `string`: a SwiftUI text exposes its text as the value (a row with no
+    /// button, such as a sent transfer, is one text).
     private func labelled(_ scope: XCUIElement, _ string: String) -> XCUIElement {
-        scope.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", string)).element(boundBy: 0)
+        scope.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", string, string)).element(boundBy: 0)
     }
 
     private func text(in scope: XCUIElement, containing string: String) -> XCUIElement {
@@ -541,6 +545,30 @@ final class MacUIStateTests: XCTestCase {
         // Back where it was opened from.
         XCTAssertTrue(element(window, "settings.pair").waitForExistence(timeout: 10))
         XCTAssertFalse(element(window, "pair.countdown").exists)
+    }
+
+    /// Regression: Pair a device on Nearby, while the pairing screen was open
+    /// in Settings, changed Settings' path while it was not on screen, and
+    /// SwiftUI crashed in NavigationColumnState.boundPathChange (macOS 27.2.1,
+    /// 2026-12-04). It now opens on Nearby, and Settings drops its pairing
+    /// screen once Settings is on screen.
+    @MainActor
+    func testPairingFromNearbyWhileOpenInSettingsDoesNotCrash() throws {
+        let app = launch("pairing-ready")
+        let window = mainWindow(app)
+        XCTAssertTrue(window.buttons["pair.stop"].waitForExistence(timeout: 10))
+        // A text, so the window is key without pressing anything.
+        text(app, "How to pair").click()
+        app.typeKey("1", modifierFlags: .command)
+        let pair = window.buttons["nearby.pair"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 10))
+        pair.click()
+        XCTAssertTrue(window.buttons["pair.stop"].waitForExistence(timeout: 10), "the pairing screen shows")
+        // Back to Settings: its own screen, not a second pairing screen.
+        app.typeKey("3", modifierFlags: .command)
+        XCTAssertTrue(element(window, "settings.pair").waitForExistence(timeout: 10))
+        XCTAssertFalse(window.buttons["pair.stop"].exists)
+        XCTAssertEqual(app.state, .runningForeground, "the app is still running")
     }
 
     /// Escape is Stop while no prompt is up.

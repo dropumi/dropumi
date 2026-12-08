@@ -58,4 +58,34 @@ import Testing
         router.tabAppeared(.settings)
         #expect(router.settingsPath == [.pairing])
     }
+
+    /// Regression (crash on macOS 27.2.1, 2026-12-04): Pair a device on
+    /// Nearby with pairing left open in Settings must not change Settings'
+    /// path while it is off screen.
+    @Test func pairingFromNearbyLeavesSettingsPathAlone() {
+        let router = Router()
+        router.settingsPath = [.pairing]
+        router.tab = .nearby
+        router.openPairing()
+        #expect(router.nearbyPath == [.pairing])
+        #expect(router.settingsPath == [.pairing], "not changed while off screen")
+    }
+
+    /// A tab selected with screens on its path starts again from its root,
+    /// with a new stack, so only one pairing screen is alive.
+    @Test func selectingATabWithAStalePathGivesItAFreshStack() {
+        let router = Router()
+        router.settingsPath = [.pairing]
+        router.tab = .nearby
+        let before = router.stackID[.settings, default: 0]
+        router.tab = .settings
+        #expect(router.settingsPath.isEmpty)
+        #expect(router.stackID[.settings, default: 0] == before + 1)
+    }
+
+    @Test func selectingATabWithNoScreensKeepsItsStack() {
+        let router = Router()
+        router.tab = .settings
+        #expect(router.stackID[.settings] == nil)
+    }
 }
